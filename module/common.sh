@@ -81,6 +81,25 @@ is_protected_pkg() {
     esac
 }
 
+# 准确读取移动数据开关状态 (1=开, 0=关)
+# HyperOS 双卡下 global.mobile_data 常驻 0，真实开关在 telephony.registry 的 mIsDataEnabled
+get_mobile_data_enabled() {
+    _en="$(dumpsys telephony.registry 2>/dev/null | awk '
+        /mIsDataEnabled=true/ { found=1; exit }
+        /mIsDataEnabled=false/ { seen_false=1 }
+        END {
+            if (found) print 1
+            else if (seen_false) print 0
+        }
+    ')"
+    if [ -n "$_en" ]; then
+        echo "$_en"
+        return 0
+    fi
+    _fb="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
+    [ "$_fb" = "1" ] && echo "1" || echo "0"
+}
+
 json_escape() {
     printf '%s' "$1" | awk '
         BEGIN { ORS="" }

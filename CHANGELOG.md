@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.0.1 (2026-12-27)
+
+- **修复 HyperOS 双卡下关闭 Wi-Fi 后未恢复 5G 的问题**：HyperOS 双卡切换流量开关时 `global.mobile_data` 常驻为 `0`，现改为直接读取 `telephony.registry` 的 `mIsDataEnabled` 状态（跨单双卡通用，同时修正 WebUI 概览页移动数据状态显示）。
+- **加固 Wi-Fi Netlink 监听**：`wifi_watch.sh` 移除 `dev wlan0` 启动参数改为全局 `ip -o monitor address` 再匹配 `wlan0`，避免开机 `wlan0` 未就绪或关闭 Wi-Fi 网卡销毁重建时监听退出。
+
 ## v2.0.0 (2026-12-27)
 
 - 正式更名为 **HyperTrim**（模块 ID：`hyper_trim`），面向 HyperOS / 通用 Android 开源发布。

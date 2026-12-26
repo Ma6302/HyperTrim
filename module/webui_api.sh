@@ -182,13 +182,29 @@ cmd_status() {
         }
     ')"
 
-    # SIM & Network state
+    # SIM & Network state (单次读取 telephony.registry 同时获取 activeSub 与真实移动数据开关)
     pref_sub="$(cmd settings get global multi_sim_data_call 2>/dev/null | tr -d ' \t\r\n')"
-    active_sub="$(dumpsys telephony.registry 2>/dev/null | awk '/mActiveDataSubId=/{sub(/.*mActiveDataSubId=/,""); sub(/[^0-9-].*/,""); print; exit}')"
+    active_sub=""
+    md_val=""
+    eval "$(dumpsys telephony.registry 2>/dev/null | awk '
+        /mActiveDataSubId=/ && active == "" {
+            s=$0; sub(/.*mActiveDataSubId=/,"",s); sub(/[^0-9-].*/,"",s); active=s
+        }
+        /mIsDataEnabled=true/ { md_true=1 }
+        /mIsDataEnabled=false/ { md_false=1 }
+        END {
+            if (active != "") print "active_sub=" active
+            if (md_true) print "md_val=1"
+            else if (md_false) print "md_val=0"
+        }
+    ')"
     if [ -z "$active_sub" ] || [ "$active_sub" = "-1" ]; then
         active_sub="$pref_sub"
     fi
-    md_val="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
+    if [ -z "$md_val" ]; then
+        _fb="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
+        [ "$_fb" = "1" ] && md_val=1 || md_val=0
+    fi
     ap_val="$(cmd settings get global airplane_mode_on 2>/dev/null | tr -d ' \t\r\n')"
     wifi_conn="$(is_wifi_connected_now)"
     wifi_bool="false"

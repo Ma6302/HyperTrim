@@ -135,10 +135,10 @@ get_raw_state() {
     _rwifi="x"
     case "$_mode" in
         nodata)
-            _rmd="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
+            _rmd="$(get_mobile_data_enabled)"
             ;;
         wifi_and_nodata)
-            _rmd="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
+            _rmd="$(get_mobile_data_enabled)"
             _rwifi="$(is_wifi_connected)"
             ;;
     esac

@@ -20,7 +20,7 @@ trap cleanup INT TERM HUP EXIT
 
 rm -f "$FIFO"
 if [ -n "$BB" ] && "$BB" mkfifo "$FIFO" 2>/dev/null; then
-    "$IP_BIN" -o monitor address dev wlan0 > "$FIFO" 2>/dev/null &
+    "$IP_BIN" -o monitor address > "$FIFO" 2>/dev/null &
     IP_PID=$!
     echo "$IP_PID" > "$WIFI_IP_PIDFILE"
     while IFS= read -r line; do
@@ -32,7 +32,7 @@ if [ -n "$BB" ] && "$BB" mkfifo "$FIFO" 2>/dev/null; then
         esac
     done < "$FIFO"
 else
-    "$IP_BIN" -o monitor address dev wlan0 2>/dev/null | while IFS= read -r line; do
+    "$IP_BIN" -o monitor address 2>/dev/null | while IFS= read -r line; do
         case "$line" in
             *fe80:*) continue ;;
             *wlan0*)

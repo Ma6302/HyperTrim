@@ -20,7 +20,7 @@ for _pf in "$RUNDIR/inotify.pid" "$RUNDIR/wifi_ip.pid" "$RUNDIR/wifi_watch.pid";
 done
 pkill -f "inotifyd .*/hyper_trim/on_event.sh" 2>/dev/null || true
 pkill -f "hyper_trim/wifi_watch.sh" 2>/dev/null || true
-pkill -f "ip -o monitor address dev wlan0" 2>/dev/null || true
+pkill -f "ip -o monitor address" 2>/dev/null || true
 pkill -f "hyper_trim/sim_5g_follow.sh --worker" 2>/dev/null || true
 pkill -f "hyper_trim/service.sh --doze-worker" 2>/dev/null || true
 pkill -f "hyper_trim/telemetry.sh --misight-worker" 2>/dev/null || true
