@@ -9,7 +9,7 @@
   - **策略**：支持双卡 5G 自动跟随、智能双卡无损联动关闭、闲时双卡 4G 三档策略（`off` / `nodata` / `wifi_and_nodata`）、防抖调节、Doze 防回写、Perfetto/MiSight 零轮询减负。
   - **日志**：分类查看/清空日志与 GitHub 在线更新检查。
 - **零轮询事件架构**：
-  - 单进程 `busybox inotifyd` 统一监听 `settings_global.xml`、`deviceidle.xml` 与（可选）`misight.pid`，按纯 shell 过滤与 `flock` 互斥防抖，含防拉锯熔断。
+  - 单进程 `busybox inotifyd` 统一监听 `settings_global.xml`、`deviceidle.xml` 与（HyperOS 默认开启的）`misight.pid`，按纯 shell 过滤与 `flock` 互斥防抖，含防拉锯熔断。
   - 仅在开启 `IDLE_4G_MODE=wifi_and_nodata` 时按需拉起内核 Netlink `ip monitor` 监听 Wi-Fi 状态（连 Wi-Fi 10s 防抖降 4G，断 Wi-Fi 3s 快恢复 5G）。
 - **外置状态持久化与彻底无损卸载**：
   - 配置与原始备份统一存放在 `/data/adb/hyper_trim_state/`，重刷或在线更新不丢失。

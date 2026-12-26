@@ -76,7 +76,7 @@ load_fast_meta_and_conf() {
     c_sim_deb=3
     c_wifi_deb=10
     c_perfetto=1
-    c_misight=0
+    c_misight=1
     trimmed_list=""
 
     if [ -f "$CONF" ]; then
@@ -90,6 +90,7 @@ load_fast_meta_and_conf() {
                 if (eq > 0) {
                     k=substr(line, 1, eq-1)
                     v=substr(line, eq+1)
+                    gsub(/[^a-zA-Z0-9_]/, "", v)
                     if (k=="DOZE_TRIM") c["DOZE_TRIM"]=v
                     else if (k=="DOZE_WATCH") c["DOZE_WATCH"]=v
                     else if (k=="AUTO_5G_FOLLOW_DATA") c["AUTO_5G_FOLLOW_DATA"]=v

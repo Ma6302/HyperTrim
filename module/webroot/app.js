@@ -77,7 +77,7 @@
       SIM_DEBOUNCE_SEC: 3,
       WIFI_4G_DEBOUNCE_SEC: 10,
       STOP_PERFETTO: 1,
-      STOP_MISIGHT: 0,
+      STOP_MISIGHT: 1,
     },
     trimmed: new Set([
       'com.taobao.taobao',

@@ -52,7 +52,7 @@ if [ -f "$CONF" ]; then
     ensure_key "$CONF" "SIM_DEBOUNCE_SEC" "3"
     ensure_key "$CONF" "WIFI_4G_DEBOUNCE_SEC" "10"
     ensure_key "$CONF" "STOP_PERFETTO" "1"
-    ensure_key "$CONF" "STOP_MISIGHT" "0"
+    ensure_key "$CONF" "STOP_MISIGHT" "1"
 elif [ -d "$LEGACY_DIR" ] && [ -f "$LEGACY_DIR/config.conf" ]; then
     ui_print "- Migrating legacy pudding_doze_trim configuration & backups..."
     tr -d '\r' < "$LEGACY_DIR/config.conf" > "$CONF"
@@ -64,7 +64,7 @@ elif [ -d "$LEGACY_DIR" ] && [ -f "$LEGACY_DIR/config.conf" ]; then
     ensure_key "$CONF" "SIM_DEBOUNCE_SEC" "3"
     ensure_key "$CONF" "WIFI_4G_DEBOUNCE_SEC" "10"
     ensure_key "$CONF" "STOP_PERFETTO" "1"
-    ensure_key "$CONF" "STOP_MISIGHT" "0"
+    ensure_key "$CONF" "STOP_MISIGHT" "1"
 
     if [ -f "$LEGACY_DIR/sim_masks.state" ] && [ ! -f "$STATEDIR/sim_masks.state" ]; then
         tr -d '\r' < "$LEGACY_DIR/sim_masks.state" > "$STATEDIR/sim_masks.state"

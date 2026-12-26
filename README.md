@@ -19,7 +19,7 @@
    - 可选无损联动关闭 HyperOS 智能双卡（`smart_dual_sim` / `dual_mobile_data` / `application_dual_mobile_data` / `vice_slot_volte_data_enabled`），仅处理原值为 `1` 的键并持久化备份，卸载完整还原。
 3. **零轮询后台采集减负**
    - **关闭 Perfetto 追踪**（`STOP_PERFETTO=1`，默认开）：设置 `persist.traced.enable=0`，由系统原生停止 `traced` / `traced_probes`。
-   - **零轮询关闭 MiSight 采集**（`STOP_MISIGHT=0`，默认关，HyperOS 自动检测）：通过同一 `inotifyd` 监听 `/data/miuilog/misight/misight.pid` 在复活瞬间停止，无需 30 分钟轮询看门狗，带防拉锯熔断。
+   - **零轮询关闭 MiSight 采集**（`STOP_MISIGHT=1`，默认开，仅 HyperOS 自动检测生效）：通过同一 `inotifyd` 监听 `/data/miuilog/misight/misight.pid` 在复活瞬间停止，无需 30 分钟轮询看门狗，带防拉锯熔断；非小米机型自动跳过。
 4. **外置状态目录 & 彻底无损卸载**
    - 用户配置与原始备份均保存在 `/data/adb/hyper_trim_state/`，通过 KernelSU 在线更新或重刷 Zip 不会冲掉原始掩码与配置。
    - `uninstall.sh` 专门适配 KernelSU `post-fs-data` 早启卸载机制：在模块目录删除前读入备份并经 `setsid` 脱离后台，等开机与基带就绪后无损还原双卡 5G、智能双卡与遥测属性/进程，清空所有运行态与状态目录。

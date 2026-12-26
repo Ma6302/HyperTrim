@@ -90,7 +90,7 @@ apply_perfetto() {
 apply_misight() {
     _reason="$1"
     has_misight || return 0
-    if [ "$(get_conf STOP_MISIGHT 0)" = "1" ]; then
+    if [ "$(get_conf STOP_MISIGHT 1)" = "1" ]; then
         save_prop_orig "persist.sys.misight.detectswtich" "1" "0"
         save_prop_orig "persist.sys.perfdebug.monitor.enable" "1" "0"
         save_prop_orig "persist.log.tag.misight" "I" "W"
@@ -145,7 +145,7 @@ restore_all() {
 
 run_misight_worker_locked() {
     [ -f "$MODDIR/disable" ] && return 0
-    [ "$(get_conf STOP_MISIGHT 0)" = "1" ] || return 0
+    [ "$(get_conf STOP_MISIGHT 1)" = "1" ] || return 0
     has_misight || return 0
 
     now="$(date +%s)"
@@ -169,7 +169,7 @@ run_misight_worker_locked() {
 
     sleep 2
     [ -f "$MODDIR/disable" ] && return 0
-    [ "$(get_conf STOP_MISIGHT 0)" = "1" ] || return 0
+    [ "$(get_conf STOP_MISIGHT 1)" = "1" ] || return 0
     if pidof misight >/dev/null 2>&1; then
         w_cnt=$((w_cnt + 1))
         printf '%s %s\n' "$w_start" "$w_cnt" > "$MISIGHT_FUSE"
@@ -202,7 +202,7 @@ case "$1" in
         ;;
     --misight-event)
         [ -f "$MODDIR/disable" ] && exit 0
-        [ "$(get_conf STOP_MISIGHT 0)" = "1" ] || exit 0
+        [ "$(get_conf STOP_MISIGHT 1)" = "1" ] || exit 0
         has_misight || exit 0
         nohup /system/bin/sh "$MODDIR/telemetry.sh" --misight-worker </dev/null >/dev/null 2>&1 &
         ;;

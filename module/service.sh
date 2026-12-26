@@ -148,7 +148,7 @@ start_watchers() {
     if [ "$(get_conf DOZE_TRIM 1)" = "1" ] && [ "$(get_conf DOZE_WATCH 1)" = "1" ]; then
         targets="$targets /data/system:y"
     fi
-    if [ "$(get_conf STOP_MISIGHT 0)" = "1" ] && [ -d /data/miuilog/misight ]; then
+    if [ "$(get_conf STOP_MISIGHT 1)" = "1" ] && [ -x /system_ext/bin/misight ] && [ -d /data/miuilog/misight ]; then
         targets="$targets /data/miuilog/misight:wy"
     fi
     targets="$(printf '%s' "$targets" | sed 's/^ *//')"
@@ -172,7 +172,7 @@ start_watchers() {
 show_status() {
     ver="$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)"
     echo "=== HyperTrim ($ver) ==="
-    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 0)"
+    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1)"
     if [ -f "$MODDIR/disable" ]; then
         echo "Module: DISABLED"
     else
