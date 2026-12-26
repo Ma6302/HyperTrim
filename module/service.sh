@@ -124,6 +124,18 @@ stop_watcher() {
     stop_wifi_watcher
 }
 
+start_wifi_watcher() {
+    ensure_dirs
+    stop_wifi_watcher
+    [ -f "$MODDIR/disable" ] && return 0
+    # 仅在显式选择 wifi_and_nodata 时按需拉起零轮询 Netlink Wi-Fi 监听
+    if [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && [ "$(get_conf IDLE_4G_MODE off)" = "wifi_and_nodata" ]; then
+        nohup /system/bin/sh "$MODDIR/wifi_watch.sh" </dev/null >/dev/null 2>&1 &
+        echo "$!" > "$WIFI_PIDFILE"
+        log_line "$LOG" "[wifi_watch] started pid=$!"
+    fi
+}
+
 start_watchers() {
     ensure_dirs
     stop_watcher
@@ -154,12 +166,7 @@ start_watchers() {
         fi
     fi
 
-    # 仅在显式选择 wifi_and_nodata 时按需拉起零轮询 Netlink Wi-Fi 监听
-    if [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && [ "$(get_conf IDLE_4G_MODE off)" = "wifi_and_nodata" ]; then
-        nohup /system/bin/sh "$MODDIR/wifi_watch.sh" </dev/null >/dev/null 2>&1 &
-        echo "$!" > "$WIFI_PIDFILE"
-        log_line "$LOG" "[wifi_watch] started pid=$!"
-    fi
+    start_wifi_watcher
 }
 
 show_status() {
@@ -225,6 +232,10 @@ case "$1" in
         ;;
     --sync-watchers)
         start_watchers
+        exit 0
+        ;;
+    --sync-wifi-watcher)
+        start_wifi_watcher
         exit 0
         ;;
     --start-watcher)

@@ -3,8 +3,8 @@
 
   const API_SH = '/data/adb/modules/hyper_trim/webui_api.sh';
   const HAS_KSU = typeof globalThis.ksu?.exec === 'function';
+  const THEME_KEY = 'hypertrim_theme';
 
-  // Common Xiaomi / HyperOS curation hints (non-binding labels only)
   const SUGGEST_TRIM = new Set([
     'com.taobao.taobao',
     'com.xiaomi.market',
@@ -41,7 +41,7 @@
     dozeSearch: '',
     appLabels: new Map(),
     logKind: 'run',
-    busy: false,
+    theme: document.documentElement.dataset.theme || 'system',
   };
 
   // Edge-to-edge safe areas inside SukiSU / KSU WebView
@@ -53,7 +53,20 @@
     }
   } catch (_) {}
 
-  // --- Mock data for local browser preview when window.ksu is absent ---
+  // --- Theme switcher (system | light | dark) ---
+  function applyTheme(mode) {
+    const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
+    state.theme = valid;
+    document.documentElement.dataset.theme = valid;
+    try {
+      localStorage.setItem(THEME_KEY, valid);
+    } catch (_) {}
+    for (const btn of document.querySelectorAll('#seg-theme .seg-btn')) {
+      btn.classList.toggle('is-active', btn.dataset.theme === valid);
+    }
+  }
+
+  // --- Mock data for local preview ---
   const mockStore = {
     config: {
       DOZE_TRIM: 1,
@@ -93,9 +106,9 @@
 
   const mockLabels = {
     'com.taobao.taobao': '淘宝',
-    'com.xiaomi.market': '小米应用商店',
-    'com.xiaomi.gamecenter.sdk.service': '小米游戏服务',
-    'com.miui.greenguard': '未成年人守护',
+    'com.xiaomi.market': '应用商店',
+    'com.xiaomi.gamecenter.sdk.service': '游戏服务',
+    'com.miui.greenguard': '家人守护',
     'com.eg.android.AlipayGphone': '支付宝',
     'com.tencent.mm': '微信',
     'com.tencent.mobileqq': 'QQ',
@@ -107,61 +120,67 @@
     'li.songe.gkd': 'GKD',
   };
 
+  function mockStatus() {
+    const idleBoth4g = mockStore.config.IDLE_4G_MODE !== 'off';
+    return {
+      ok: true,
+      module: {
+        id: 'hyper_trim',
+        name: 'HyperTrim',
+        version: 'v2.0.0',
+        versionCode: 200,
+        enabled: true,
+        updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
+      },
+      config: { ...mockStore.config },
+      watcher: {
+        running: true,
+        pid: 27288,
+        rssKb: 632,
+        wifiWatchRunning: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata',
+        wifiWatchPid: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata' ? 28102 : 0,
+      },
+      doze: {
+        userCount: mockStore.user.size,
+        trimmedCount: mockStore.trimmed.size,
+        pendingCount: 0,
+        systemCount: mockStore.system.length,
+      },
+      sim: {
+        activeSub: '1',
+        prefSub: '1',
+        mobileData: '0',
+        airplane: '0',
+        wifiConnected: true,
+        gsmNetworkType: idleBoth4g ? 'LTE,LTE' : 'LTE,NR_SA',
+        idleBoth4g,
+        slots: [
+          { subId: '2', slot: 0, name: '中国广电', mask: '266240', orig: '790528', mode: '4G', isData: false },
+          { subId: '1', slot: 1, name: '中国移动', mask: idleBoth4g ? '381831' : '906119', orig: '906119', mode: idleBoth4g ? '4G' : '5G', isData: true },
+        ],
+        smartDual: {
+          smart_dual_sim: '0',
+          dual_mobile_data: '0',
+          application_dual_mobile_data: '0',
+          vice_slot_volte_data_enabled: '0',
+        },
+      },
+      telemetry: {
+        tracedRunning: mockStore.config.STOP_PERFETTO === 0,
+        tracedProp: String(mockStore.config.STOP_PERFETTO === 1 ? 0 : 1),
+        misightSupported: true,
+        misightRunning: mockStore.config.STOP_MISIGHT === 0,
+        misightProp: String(mockStore.config.STOP_MISIGHT === 1 ? 0 : 1),
+      },
+    };
+  }
+
   function mockApi(args) {
     const [cmd, a1, a2] = args;
-    if (cmd === 'status') {
-      const idleBoth4g = mockStore.config.IDLE_4G_MODE !== 'off';
-      return {
-        ok: true,
-        module: {
-          id: 'hyper_trim',
-          name: 'HyperTrim',
-          version: 'v2.0.0',
-          versionCode: 200,
-          enabled: true,
-          updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
-        },
-        config: { ...mockStore.config },
-        watcher: {
-          running: true,
-          pid: 27288,
-          rssKb: 632,
-          wifiWatchRunning: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata',
-          wifiWatchPid: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata' ? 28102 : 0,
-        },
-        doze: {
-          userCount: mockStore.user.size,
-          trimmedCount: mockStore.trimmed.size,
-          pendingCount: 0,
-          systemCount: mockStore.system.length,
-        },
-        sim: {
-          activeSub: '1',
-          prefSub: '1',
-          mobileData: '0',
-          airplane: '0',
-          wifiConnected: true,
-          gsmNetworkType: idleBoth4g ? 'LTE,LTE' : 'LTE,NR_SA',
-          idleBoth4g,
-          slots: [
-            { subId: '2', slot: 0, name: '中国广电', mask: '266240', orig: '790528', mode: '4G', isData: false },
-            { subId: '1', slot: 1, name: '中国移动', mask: idleBoth4g ? '381831' : '906119', orig: '906119', mode: idleBoth4g ? '4G' : '5G', isData: true },
-          ],
-          smartDual: {
-            smart_dual_sim: '0',
-            dual_mobile_data: '0',
-            application_dual_mobile_data: '0',
-            vice_slot_volte_data_enabled: '0',
-          },
-        },
-        telemetry: {
-          tracedRunning: mockStore.config.STOP_PERFETTO === 0,
-          tracedProp: String(mockStore.config.STOP_PERFETTO === 1 ? 0 : 1),
-          misightSupported: true,
-          misightRunning: mockStore.config.STOP_MISIGHT === 0,
-          misightProp: String(mockStore.config.STOP_MISIGHT === 1 ? 0 : 1),
-        },
-      };
+    if (cmd === 'status' || cmd === 'sync-now' || cmd === 'restore-sim') return mockStatus();
+    if (cmd === 'set-config') {
+      mockStore.config[a1] = a1 === 'IDLE_4G_MODE' ? a2 : Number(a2);
+      return mockStatus();
     }
     if (cmd === 'doze-list') {
       const seen = Array.from(new Set([...mockStore.user, ...mockStore.trimmed])).sort();
@@ -184,13 +203,7 @@
       }
       return { ok: true, pkg: a1, action: a2 };
     }
-    if (cmd === 'set-config') {
-      mockStore.config[a1] = a1 === 'IDLE_4G_MODE' ? a2 : Number(a2);
-      return { ok: true, key: a1, value: a2 };
-    }
-    if (cmd === 'logs') {
-      return { ok: true, name: a1, content: mockStore.logs[a1] || '' };
-    }
+    if (cmd === 'logs') return { ok: true, name: a1, content: mockStore.logs[a1] || '' };
     if (cmd === 'clear-logs') {
       mockStore.logs[a1] = '';
       return { ok: true, name: a1 };
@@ -219,20 +232,22 @@
   }
 
   async function apiCall(args) {
-    if (!HAS_KSU) {
-      return mockApi(args);
-    }
+    if (!HAS_KSU) return mockApi(args);
     const cmd = `/system/bin/sh ${shQuote(API_SH)} ${args.map(shQuote).join(' ')}`;
     const res = await ksuExec(cmd);
     const out = res.stdout.trim();
-    if (!out) {
-      throw new Error(res.stderr.trim() || `命令执行失败 (${res.errno})`);
-    }
+    if (!out) throw new Error(res.stderr.trim() || `命令执行失败 (${res.errno})`);
     const data = JSON.parse(out);
-    if (data && data.ok === false) {
-      throw new Error(data.error || '操作失败');
-    }
+    if (data && data.ok === false) throw new Error(data.error || '操作失败');
     return data;
+  }
+
+  // Serialized config write queue so rapid clicks never race out of order
+  let configQueue = Promise.resolve();
+  function enqueueConfig(fn) {
+    const next = configQueue.then(fn, fn);
+    configQueue = next.catch(() => {});
+    return next;
   }
 
   function resolveAppLabels(pkgs) {
@@ -254,9 +269,7 @@
           for (const item of parsed) {
             const pkg = item?.packageName;
             const label = item?.appLabel || item?.label;
-            if (pkg && label) {
-              state.appLabels.set(pkg, String(label));
-            }
+            if (pkg && label) state.appLabels.set(pkg, String(label));
           }
         }
       } catch (_) {}
@@ -275,7 +288,7 @@
     el.textContent = msg;
     el.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2400);
+    toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2200);
   }
 
   function confirmAction(title, desc, okText = '确认') {
@@ -294,7 +307,6 @@
     });
   }
 
-  // Fallback light-dismiss for WebViews without closedby="any"
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const dlg = document.getElementById('confirm-dialog');
     const outside = (e) => {
@@ -307,6 +319,13 @@
   }
 
   // --- Rendering ---
+  function applyStatus(st) {
+    if (!st || !st.module) return;
+    state.status = st;
+    renderOverview();
+    renderTuning();
+  }
+
   function renderOverview() {
     const st = state.status;
     if (!st) return;
@@ -314,13 +333,14 @@
     document.getElementById('header-version').textContent = st.module.version || 'v2.0.0';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
-
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
 
-    // SIM slots
+    const slots = st.sim.slots || [];
+    const any5g = slots.some((s) => s.mode === '5G');
+    document.getElementById('ov-rf-dot').classList.toggle('is-5g', any5g);
+
     const simList = document.getElementById('ov-sim-list');
     simList.textContent = '';
-    const slots = st.sim.slots || [];
     if (slots.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty-inline';
@@ -344,7 +364,6 @@
         const nameEl = document.createElement('span');
         nameEl.className = 'sim-name';
         nameEl.textContent = s.name || `Sub ${s.subId}`;
-
         head.append(slotTag, nameEl);
 
         const roleLabel = st.sim.idleBoth4g
@@ -352,7 +371,17 @@
           : (s.isData ? '主上网卡' : '副卡待机');
         const sub = document.createElement('div');
         sub.className = 'sim-sub mono';
-        sub.textContent = `${roleLabel} · mask ${s.mask}${s.orig ? ` / 原值 ${s.orig}` : ''}`;
+
+        const mainMeta = document.createElement('span');
+        mainMeta.textContent = `${roleLabel} · ${s.mask}`;
+        sub.appendChild(mainMeta);
+
+        if (s.orig && s.orig !== s.mask) {
+          const origMeta = document.createElement('span');
+          origMeta.className = 'sim-orig';
+          origMeta.textContent = `(原 ${s.orig})`;
+          sub.appendChild(origMeta);
+        }
 
         info.append(head, sub);
 
@@ -365,20 +394,18 @@
       }
     }
 
-    // RF meta bar
-    document.getElementById('ov-chip-wifi').textContent = `Wi-Fi ${st.sim.wifiConnected ? '已连接' : '未连接'}`;
-    document.getElementById('ov-chip-data').textContent = `移动数据 ${st.sim.mobileData === '1' ? '开' : '关'}`;
+    document.getElementById('ov-chip-wifi').textContent = st.sim.wifiConnected ? '已连接' : '未连接';
+    document.getElementById('ov-chip-data').textContent = st.sim.mobileData === '1' ? '开启' : '关闭';
     const sd = st.sim.smartDual || {};
     const anySmartOn = Object.values(sd).some((v) => v === '1');
-    document.getElementById('ov-chip-smart').textContent = `智能双卡 ${anySmartOn ? '开启' : '已关'}`;
+    document.getElementById('ov-chip-smart').textContent = anySmartOn ? '开启' : '已关';
 
-    // Watcher status
     const wBadge = document.getElementById('ov-watcher-badge');
     const wSub = document.getElementById('ov-watcher-sub');
     if (st.watcher.running) {
       wBadge.textContent = `${st.watcher.rssKb} KB`;
       wBadge.className = 'status-badge is-ok mono';
-      const wifiSuffix = st.watcher.wifiWatchRunning ? ` + ip monitor (${st.watcher.wifiWatchPid})` : '';
+      const wifiSuffix = st.watcher.wifiWatchRunning ? ` + ip monitor` : '';
       wSub.textContent = `inotifyd pid=${st.watcher.pid}${wifiSuffix}`;
     } else {
       wBadge.textContent = '未运行';
@@ -386,10 +413,9 @@
       wSub.textContent = '无启用中的实时监听项';
     }
 
-    // Doze status
     const dBadge = document.getElementById('ov-doze-badge');
     const dSub = document.getElementById('ov-doze-sub');
-    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · 当前 user 白名单 ${st.doze.userCount} 项`;
+    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · user 白名单 ${st.doze.userCount} 项`;
     if (st.doze.pendingCount > 0) {
       dBadge.textContent = `待清理 ${st.doze.pendingCount}`;
       dBadge.className = 'status-badge is-warn';
@@ -398,7 +424,6 @@
       dBadge.className = 'status-badge is-ok';
     }
 
-    // Telemetry status
     const tBadge = document.getElementById('ov-tele-badge');
     const tSub = document.getElementById('ov-tele-sub');
     const pState = st.telemetry.tracedRunning ? '运行中' : '已停';
@@ -425,23 +450,22 @@
       input.checked = Number(cfg[k]) === 1;
     }
 
-    // MiSight availability
     const misightToggle = document.getElementById('toggle-misight');
     const misightSub = document.getElementById('sub-misight');
     if (!st.telemetry.misightSupported) {
       misightToggle.disabled = true;
-      misightSub.textContent = '当前系统未检测到 /system_ext/bin/misight，已自动禁用';
+      misightSub.textContent = '当前系统无 MiSight 服务，已自动禁用';
     } else {
       misightToggle.disabled = false;
       misightSub.textContent = st.telemetry.misightRunning
-        ? '检测到 HyperOS MiSight（当前运行中，开启后监听 misight.pid 零轮询压制）'
-        : '检测到 HyperOS MiSight（当前已停止，卸载时自动恢复）';
+        ? 'HyperOS MiSight 运行中，开启后零轮询监听压制'
+        : 'HyperOS MiSight 已停止，卸载或关闭后自动恢复';
     }
 
-    // IDLE_4G_MODE segmented
     const mode = cfg.IDLE_4G_MODE || 'off';
     for (const btn of document.querySelectorAll('#seg-idle-4g .seg-btn')) {
       btn.classList.toggle('is-active', btn.dataset.mode === mode);
+      btn.classList.remove('is-pending');
     }
 
     document.getElementById('val-sim-deb').textContent = `${cfg.SIM_DEBOUNCE_SEC}s`;
@@ -464,7 +488,6 @@
 
     resolveAppLabels(allPkgs);
 
-    // Sort: suggested trim first, then trimmed, then alphabetical by display name
     allPkgs.sort((a, b) => {
       const pa = protSet.has(a) ? 3 : (trimSet.has(a) ? 0 : (SUGGEST_TRIM.has(a) ? 1 : 2));
       const pb = protSet.has(b) ? 3 : (trimSet.has(b) ? 0 : (SUGGEST_TRIM.has(b) ? 1 : 2));
@@ -507,7 +530,6 @@
         const row = document.createElement('div');
         row.className = 'app-row';
 
-        // Avatar with native ksu://icon/<pkg> + monogram fallback
         const avatar = document.createElement('div');
         avatar.className = 'app-avatar';
         const fallbackChar = label.slice(0, 1).toUpperCase();
@@ -516,9 +538,7 @@
           img.src = `ksu://icon/${pkg}`;
           img.alt = '';
           img.loading = 'lazy';
-          img.onerror = () => {
-            avatar.textContent = fallbackChar;
-          };
+          img.onerror = () => { avatar.textContent = fallbackChar; };
           avatar.appendChild(img);
         } else {
           avatar.textContent = fallbackChar;
@@ -557,7 +577,6 @@
         pkgSpan.textContent = pkg;
 
         copy.append(titleLine, pkgSpan);
-
         row.append(avatar, copy);
 
         if (isProt) {
@@ -575,15 +594,17 @@
           toggle.setAttribute('aria-label', `${isTrimmed ? '恢复' : '移出'} ${label} Doze 白名单`);
           toggle.addEventListener('change', async () => {
             const wantTrim = toggle.checked;
+            row.classList.add('is-busy');
             toggle.disabled = true;
             try {
               await apiCall(['doze-toggle', pkg, wantTrim ? 'trim' : 'restore']);
-              showToast(wantTrim ? `已将「${label}」移出 Doze 白名单` : `已恢复「${label}」Doze 白名单`);
+              showToast(wantTrim ? `已移出「${label}」` : `已恢复「${label}」`);
               await Promise.all([loadDoze(), loadStatus()]);
             } catch (err) {
               toggle.checked = !wantTrim;
               showToast(`操作失败：${err.message}`);
             } finally {
+              row.classList.remove('is-busy');
               toggle.disabled = false;
             }
           });
@@ -594,7 +615,6 @@
       }
     }
 
-    // System read-only packages
     const sysEl = document.getElementById('doze-sys-list');
     sysEl.textContent = '';
     for (const sp of (dz.system || [])) {
@@ -605,11 +625,45 @@
     }
   }
 
+  function renderLogLines(text) {
+    const el = document.getElementById('log-content');
+    el.textContent = '';
+    const raw = (text || '').trim();
+    if (!raw) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-inline';
+      empty.textContent = '暂无日志记录';
+      el.appendChild(empty);
+      return;
+    }
+    const lines = raw.split('\n');
+    const frag = document.createDocumentFragment();
+    for (const line of lines) {
+      const row = document.createElement('div');
+      row.className = 'log-line';
+      const m = line.match(/^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\]\s*(.*)$/);
+      if (m) {
+        const ts = document.createElement('span');
+        ts.className = 'log-ts';
+        ts.textContent = m[1].slice(5); // MM-DD HH:MM:SS
+        const body = document.createElement('span');
+        body.className = 'log-body';
+        if (/FAILED|ERROR/i.test(m[2])) body.classList.add('is-err');
+        else if (/removed|DATA->5G|STANDBY->4G|IDLE->4G|ctl\.stop|restore/i.test(m[2])) body.classList.add('is-ok');
+        body.textContent = m[2];
+        row.append(ts, body);
+      } else {
+        row.textContent = line;
+      }
+      frag.appendChild(row);
+    }
+    el.appendChild(frag);
+    el.scrollTop = el.scrollHeight;
+  }
+
   // --- Data Loaders ---
   async function loadStatus() {
-    state.status = await apiCall(['status']);
-    renderOverview();
-    renderTuning();
+    applyStatus(await apiCall(['status']));
   }
 
   async function loadDoze() {
@@ -618,13 +672,11 @@
   }
 
   async function loadLogs() {
-    const el = document.getElementById('log-content');
     try {
       const res = await apiCall(['logs', state.logKind]);
-      el.textContent = res.content && res.content.trim() ? res.content : '(暂无日志记录)';
-      el.scrollTop = el.scrollHeight;
+      renderLogLines(res.content || '');
     } catch (err) {
-      el.textContent = `日志读取失败：${err.message}`;
+      renderLogLines(`日志读取失败：${err.message}`);
     }
   }
 
@@ -669,8 +721,9 @@
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      await apiCall(['sync-now']);
-      await refreshAll();
+      const st = await apiCall(['sync-now']);
+      applyStatus(st);
+      if (state.doze) await loadDoze();
       showToast('全量同步已完成');
     } catch (err) {
       showToast(`同步失败：${err.message}`);
@@ -687,8 +740,8 @@
     );
     if (!ok) return;
     try {
-      await apiCall(['restore-sim']);
-      await loadStatus();
+      const st = await apiCall(['restore-sim']);
+      applyStatus(st);
       showToast('已恢复双卡 5G 与智能双卡原值');
     } catch (err) {
       showToast(`恢复失败：${err.message}`);
@@ -713,63 +766,92 @@
   });
 
   document.getElementById('btn-rescan-doze').addEventListener('click', async () => {
-    await loadDoze();
-    await loadStatus();
+    await Promise.all([loadDoze(), loadStatus()]);
     showToast('已重新扫描 Doze 白名单');
   });
 
-  // Config switches
+  // Config switches (optimistic + single round-trip inline status)
   document.querySelectorAll('input[data-conf]').forEach((input) => {
-    input.addEventListener('change', async () => {
+    input.addEventListener('change', () => {
       const key = input.dataset.conf;
       const val = input.checked ? '1' : '0';
-      input.disabled = true;
-      try {
-        await apiCall(['set-config', key, val]);
-        await loadStatus();
-        showToast('配置已生效');
-      } catch (err) {
-        input.checked = !input.checked;
-        showToast(`保存失败：${err.message}`);
-      } finally {
-        input.disabled = false;
-      }
+      enqueueConfig(async () => {
+        try {
+          const st = await apiCall(['set-config', key, val]);
+          applyStatus(st);
+          showToast('已即时生效');
+        } catch (err) {
+          input.checked = !input.checked;
+          showToast(`保存失败：${err.message}`);
+        }
+      });
     });
   });
 
-  // IDLE_4G_MODE segmented buttons
+  // IDLE_4G_MODE segmented buttons (0ms optimistic highlight + serialized backend)
   document.querySelectorAll('#seg-idle-4g .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', () => {
       const mode = btn.dataset.mode;
-      try {
-        await apiCall(['set-config', 'IDLE_4G_MODE', mode]);
-        await loadStatus();
-        showToast('闲时 4G 策略已更新');
-      } catch (err) {
-        showToast(`更新失败：${err.message}`);
+      if (state.status?.config?.IDLE_4G_MODE === mode && !btn.classList.contains('is-pending')) return;
+      // Instant visual feedback
+      for (const b of document.querySelectorAll('#seg-idle-4g .seg-btn')) {
+        b.classList.toggle('is-active', b === btn);
+        b.classList.toggle('is-pending', b === btn);
       }
+      if (state.status?.config) state.status.config.IDLE_4G_MODE = mode;
+
+      enqueueConfig(async () => {
+        try {
+          const st = await apiCall(['set-config', 'IDLE_4G_MODE', mode]);
+          applyStatus(st);
+          showToast('闲时 4G 策略已即时生效');
+        } catch (err) {
+          await loadStatus().catch(() => {});
+          showToast(`更新失败：${err.message}`);
+        }
+      });
     });
   });
 
-  // Steppers
+  // Steppers (instant display + 220ms coalescing debounce for rapid taps)
+  const stepTimers = new Map();
   document.querySelectorAll('.stepper').forEach((box) => {
     const key = box.dataset.conf;
     const min = Number(box.dataset.min);
     const max = Number(box.dataset.max);
+    const valEl = box.querySelector('.step-val');
     box.querySelectorAll('.step-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         if (!state.status) return;
         const cur = Number(state.status.config[key]);
         const next = Math.min(max, Math.max(min, cur + Number(btn.dataset.delta)));
         if (next === cur) return;
-        try {
-          await apiCall(['set-config', key, String(next)]);
-          await loadStatus();
-          showToast(`防抖已调整为 ${next}s`);
-        } catch (err) {
-          showToast(`保存失败：${err.message}`);
-        }
+        state.status.config[key] = next;
+        valEl.textContent = `${next}s`;
+
+        clearTimeout(stepTimers.get(key));
+        stepTimers.set(key, setTimeout(() => {
+          enqueueConfig(async () => {
+            try {
+              const st = await apiCall(['set-config', key, String(next)]);
+              applyStatus(st);
+              showToast(`防抖已设为 ${next}s`);
+            } catch (err) {
+              await loadStatus().catch(() => {});
+              showToast(`保存失败：${err.message}`);
+            }
+          });
+        }, 220));
       });
+    });
+  });
+
+  // Theme segmented control
+  document.querySelectorAll('#seg-theme .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.theme);
+      const map = { system: '跟随系统', light: '浅色主题', dark: '深色主题' };
+      showToast(`已切换为${map[btn.dataset.theme]}`);
     });
   });
 
@@ -794,7 +876,7 @@
     }
   });
 
-  // Online update check against GitHub update.json
+  // Online update check
   document.getElementById('btn-check-update').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const badge = document.getElementById('about-update-badge');
@@ -815,7 +897,7 @@
       if (remoteCode > localCode) {
         badge.textContent = `发现 ${remote.version}`;
         badge.className = 'status-badge is-info';
-        detailText.textContent = `检测到新版本 ${remote.version}（versionCode=${remoteCode}），请在 KernelSU / SukiSU 模块页点击「更新」直接在线升级。`;
+        detailText.textContent = `检测到新版本 ${remote.version}（versionCode=${remoteCode}），请在 KernelSU / SukiSU 模块页点击「更新」在线升级并重启。`;
         detailBox.hidden = false;
       } else {
         badge.textContent = '已是最新';
@@ -834,5 +916,6 @@
   });
 
   // Init
+  applyTheme(state.theme);
   refreshAll();
 })();

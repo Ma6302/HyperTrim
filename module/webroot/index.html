@@ -1,10 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="system">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>HyperTrim</title>
+  <script>
+    try {
+      var t = localStorage.getItem('hypertrim_theme');
+      if (t === 'light' || t === 'dark' || t === 'system') {
+        document.documentElement.dataset.theme = t;
+      }
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,7 +24,7 @@
         <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
       </div>
       <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
           <polyline points="21 3 21 9 15 9"/>
         </svg>
@@ -29,16 +37,28 @@
       <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
         <article class="rf-panel" aria-label="射频与双卡状态">
           <div class="rf-panel-head">
-            <span class="rf-panel-title">双卡射频状态</span>
+            <div class="rf-head-left">
+              <span class="pulse-dot" id="ov-rf-dot" aria-hidden="true"></span>
+              <span class="rf-panel-title">双卡射频仪</span>
+            </div>
             <span class="rf-net-readout mono" id="ov-gsm-net">--</span>
           </div>
           <div class="sim-list" id="ov-sim-list">
             <div class="empty-inline">正在读取双卡信息...</div>
           </div>
-          <div class="rf-meta-bar" id="ov-rf-meta">
-            <span class="meta-chip" id="ov-chip-wifi">Wi-Fi --</span>
-            <span class="meta-chip" id="ov-chip-data">移动数据 --</span>
-            <span class="meta-chip" id="ov-chip-smart">智能双卡 --</span>
+          <div class="rf-meta-grid" id="ov-rf-meta">
+            <div class="meta-cell">
+              <span class="meta-k">Wi-Fi</span>
+              <span class="meta-v" id="ov-chip-wifi">--</span>
+            </div>
+            <div class="meta-cell">
+              <span class="meta-k">移动数据</span>
+              <span class="meta-v" id="ov-chip-data">--</span>
+            </div>
+            <div class="meta-cell">
+              <span class="meta-k">智能双卡</span>
+              <span class="meta-v" id="ov-chip-smart">--</span>
+            </div>
           </div>
         </article>
 
@@ -88,12 +108,12 @@
         </div>
 
         <div class="filter-row" role="tablist" aria-label="白名单筛选">
-          <button type="button" class="filter-pill is-active" data-filter="all">全部 <span id="cnt-all">0</span></button>
-          <button type="button" class="filter-pill" data-filter="trimmed">已精简 <span id="cnt-trimmed">0</span></button>
-          <button type="button" class="filter-pill" data-filter="exempt">豁免中 <span id="cnt-exempt">0</span></button>
+          <button type="button" class="filter-pill is-active" data-filter="all">全部 <span class="pill-cnt mono" id="cnt-all">0</span></button>
+          <button type="button" class="filter-pill" data-filter="trimmed">已精简 <span class="pill-cnt mono" id="cnt-trimmed">0</span></button>
+          <button type="button" class="filter-pill" data-filter="exempt">豁免中 <span class="pill-cnt mono" id="cnt-exempt">0</span></button>
         </div>
 
-        <p class="helper-note">开启开关即立刻将该应用移出系统 Doze 省电豁免白名单，并写入配置防止系统回写。</p>
+        <p class="helper-note">开启即立刻移出系统 Doze 省电白名单（无需重启），并持久化防系统回写。</p>
 
         <div class="group-list app-list" id="doze-app-list">
           <div class="empty-inline">正在扫描 Doze 白名单...</div>
@@ -110,13 +130,15 @@
 
       <!-- Tab 3: 策略配置 -->
       <section class="tab-panel" id="panel-tuning" role="tabpanel" aria-labelledby="tab-tuning" hidden>
+        <div class="live-banner">所有开关修改均即时生效，无需重启；仅首次刷入、更新或卸载需重启。</div>
+
         <div class="section-block">
           <h2 class="section-title">蜂窝与双卡策略</h2>
           <div class="group-list">
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">上网卡 5G 自动跟随</div>
-                <div class="row-sub">主上网卡启用 5G，非上网副卡回退 4G 保留 VoLTE</div>
+                <div class="row-sub">上网卡用 5G，非上网副卡自动回退 4G 保留 VoLTE</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="AUTO_5G_FOLLOW_DATA">
             </label>
@@ -124,7 +146,7 @@
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">联动关闭智能双卡</div>
-                <div class="row-sub">双卡下无损关闭系统智能切卡与并发加速，卸载恢复原值</div>
+                <div class="row-sub">无损关闭智能切卡与双卡并发，卸载自动恢复</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="DISABLE_SMART_DUAL_SIM">
             </label>
@@ -132,7 +154,7 @@
             <div class="setting-col">
               <div class="row-copy">
                 <div class="row-label">闲时双卡回退 4G</div>
-                <div class="row-sub">关闭移动数据或连接 Wi-Fi 时主卡同步降 4G 省电</div>
+                <div class="row-sub">关流量或连 Wi-Fi 时主卡同步降 4G 省电</div>
               </div>
               <div class="segmented" id="seg-idle-4g" role="radiogroup" aria-label="闲时双卡回退 4G 模式">
                 <button type="button" class="seg-btn" data-mode="off">关闭</button>
@@ -144,7 +166,7 @@
             <div class="setting-row">
               <div class="row-copy">
                 <div class="row-label">切卡与断网恢复防抖</div>
-                <div class="row-sub">切卡或离开 Wi-Fi 后等待恢复 5G 的秒数（1–30s）</div>
+                <div class="row-sub">切卡或断 Wi-Fi 后恢复 5G 等待（1–30s）</div>
               </div>
               <div class="stepper" data-conf="SIM_DEBOUNCE_SEC" data-min="1" data-max="30">
                 <button type="button" class="step-btn" data-delta="-1" aria-label="减少切卡防抖">−</button>
@@ -156,7 +178,7 @@
             <div class="setting-row">
               <div class="row-copy">
                 <div class="row-label">连 Wi-Fi 降 4G 防抖</div>
-                <div class="row-sub">确认 Wi-Fi 稳定后再降 4G，防边缘闪断（3–60s）</div>
+                <div class="row-sub">确认 Wi-Fi 稳定后再降 4G（3–60s）</div>
               </div>
               <div class="stepper" data-conf="WIFI_4G_DEBOUNCE_SEC" data-min="3" data-max="60">
                 <button type="button" class="step-btn" data-delta="-1" aria-label="减少 Wi-Fi 防抖">−</button>
@@ -181,7 +203,7 @@
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">Doze 白名单精简</div>
-                <div class="row-sub">开机两轮移出你在 Doze 页勾选的应用</div>
+                <div class="row-sub">开机两轮移出 Doze 页勾选的应用</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="DOZE_TRIM">
             </label>
@@ -189,7 +211,7 @@
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">Doze 实时防回写</div>
-                <div class="row-sub">复用单 inotifyd 监听 deviceidle.xml，内置防拉锯熔断</div>
+                <div class="row-sub">单 inotifyd 监听 deviceidle.xml，带熔断保护</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="DOZE_WATCH">
             </label>
@@ -197,7 +219,7 @@
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">关闭 Perfetto 追踪</div>
-                <div class="row-sub">停用常驻 traced / traced_probes，卸载自动还原</div>
+                <div class="row-sub">即时停用 traced / traced_probes，卸载还原</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="STOP_PERFETTO">
             </label>
@@ -205,7 +227,7 @@
             <label class="setting-row" id="row-misight">
               <div class="row-copy">
                 <div class="row-label">零轮询关闭 MiSight 采集</div>
-                <div class="row-sub" id="sub-misight">仅 HyperOS 可用，监听 misight.pid 替代定时看门狗</div>
+                <div class="row-sub" id="sub-misight">仅 HyperOS 可用，监听 misight.pid 零轮询压制</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="STOP_MISIGHT" id="toggle-misight">
             </label>
@@ -213,7 +235,7 @@
         </div>
       </section>
 
-      <!-- Tab 4: 日志与更新 -->
+      <!-- Tab 4: 日志与偏好 -->
       <section class="tab-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
         <div class="section-block">
           <div class="log-head">
@@ -224,7 +246,24 @@
             </div>
             <button type="button" class="btn-chip btn-chip-danger" id="btn-clear-log">清空</button>
           </div>
-          <pre class="log-viewer mono" id="log-content">正在读取日志...</pre>
+          <div class="log-viewer mono" id="log-content">正在读取日志...</div>
+        </div>
+
+        <div class="section-block">
+          <h2 class="section-title">界面外观</h2>
+          <div class="group-list">
+            <div class="setting-col">
+              <div class="row-copy">
+                <div class="row-label">主题模式</div>
+                <div class="row-sub">支持随系统深浅色自动切换，或手动锁定</div>
+              </div>
+              <div class="segmented" id="seg-theme" role="radiogroup" aria-label="界面主题">
+                <button type="button" class="seg-btn" data-theme="system">跟随系统</button>
+                <button type="button" class="seg-btn" data-theme="light">浅色</button>
+                <button type="button" class="seg-btn" data-theme="dark">深色</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="section-block">
@@ -247,6 +286,12 @@
             <div class="setting-col" id="update-detail-box" hidden>
               <div class="row-sub" id="update-detail-text"></div>
             </div>
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">生效与重启说明</div>
+                <div class="row-sub">WebUI 内开关与 Doze 勾选均即时生效；刷入、在线更新或卸载模块后需重启一次。</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -254,32 +299,40 @@
 
     <nav class="bottom-nav" role="tablist" aria-label="主导航">
       <button type="button" class="nav-item is-active" id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>
-          <rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>
-        </svg>
+        <span class="nav-pill-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>
+            <rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>
+          </svg>
+        </span>
         <span>概览</span>
       </button>
       <button type="button" class="nav-item" id="tab-doze" role="tab" aria-selected="false" aria-controls="panel-doze" data-tab="doze">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-        </svg>
+        <span class="nav-pill-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </span>
         <span>Doze</span>
       </button>
       <button type="button" class="nav-item" id="tab-tuning" role="tab" aria-selected="false" aria-controls="panel-tuning" data-tab="tuning">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
-          <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
-          <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
-          <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-        </svg>
+        <span class="nav-pill-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+        </span>
         <span>策略</span>
       </button>
       <button type="button" class="nav-item" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-          <polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>
-        </svg>
+        <span class="nav-pill-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+        </span>
         <span>日志</span>
       </button>
     </nav>

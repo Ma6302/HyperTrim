@@ -28,7 +28,7 @@
 
 1. 在 [Releases](https://github.com/Ma6302/HyperTrim/releases) 下载最新 `HyperTrim-v*.zip`；
 2. 在 KernelSU / SukiSU Manager 中选择「从本地安装」并重启；
-3. 打开模块 WebUI 按需勾选 Doze 应用与网络策略（也支持通过模块卡片「操作」按钮执行快速状态体检与同步）；
+3. 打开模块 WebUI 按需勾选 Doze 应用与网络策略（WebUI 内所有开关均即时生效；首次刷入、在线更新或卸载模块后需重启一次）；
 4. 后续版本支持在 KernelSU / SukiSU 模块页直接点击在线更新（`updateJson`）。
 
 ## 边界声明
