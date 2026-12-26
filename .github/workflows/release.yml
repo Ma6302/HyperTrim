@@ -1,0 +1,42 @@
+name: Release HyperTrim
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate shell scripts & LF endings
+        run: |
+          set -e
+          for f in module/*.sh; do
+            sh -n "$f"
+            echo "Syntax OK: $f"
+          done
+          awk '/^__HYPER_TRIM_RESTORE_EOF__/{flag=0} flag{print} /__HYPER_TRIM_RESTORE_EOF__/{if(!seen){flag=1;seen=1}}' module/uninstall.sh | sh -n
+          echo "Syntax OK: uninstall.sh RESTORE_BODY"
+          if grep -rn $'\r' module/*.sh module/module.prop module/config.conf; then
+            echo "CRLF detected!"
+            exit 1
+          fi
+
+      - name: Build flashable zip
+        run: python3 scripts/build_zip.py
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/HyperTrim-*.zip
+          body_path: CHANGELOG.md
+          generate_release_notes: false

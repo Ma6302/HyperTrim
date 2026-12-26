@@ -1,0 +1,37 @@
+# HyperTrim
+
+面向 **HyperOS（澎湃 OS）与通用 Android** 的克制型 KernelSU / SukiSU 续航与后台精简模块。
+
+设计原则：**实证有效、事件驱动零轮询、零玄学参数、可视化可控、卸载零残留。**
+
+## 核心能力
+
+1. **Doze 白名单扫描、勾选精简与防回写**
+   - 刷入与开机自动扫描 `user` 级 Doze 省电豁免白名单，WebUI 内直接展示应用真实图标与中文名，勾选即刻生效。
+   - 复用单进程 `busybox inotifyd` 监听 `/data/system/deviceidle.xml`（仅 `:y` 原子重命名），对抗 HyperOS `powerkeeper` 开机及事后回写，内置 3 次/10 分钟防拉锯熔断。
+   - 代码级硬保护 `com.dsharnessmobile.shell`（避免误移导致 SSH 依赖断联）；开源默认精简列表为空，绝不误杀新用户应用。
+2. **双卡 5G 随上网卡切换 + 闲时 4G + 智能双卡联动**
+   - 动态读取 `dumpsys isub` 与活动数据卡，不写死卡槽、运营商或网络掩码，兼容 Android 17 二进制 `cmd phone` 掩码格式。
+   - 支持 **闲时双卡 4G 三档策略**（`IDLE_4G_MODE`）：
+     - `off`（默认）：上网卡 5G，非上网卡 4G（保留 VoLTE 通话与短信）。
+     - `nodata`：关闭移动数据开关时双卡均回退 4G（0 额外进程）。
+     - `wifi_and_nodata`：连上 Wi-Fi 或关闭移动数据时双卡回退 4G（按需启动内核 Netlink `ip monitor`，连 Wi-Fi 防抖 10s、断 Wi-Fi 3s 快切恢复 5G）。
+   - 可选无损联动关闭 HyperOS 智能双卡（`smart_dual_sim` / `dual_mobile_data` / `application_dual_mobile_data` / `vice_slot_volte_data_enabled`），仅处理原值为 `1` 的键并持久化备份，卸载完整还原。
+3. **零轮询后台采集减负**
+   - **关闭 Perfetto 追踪**（`STOP_PERFETTO=1`，默认开）：设置 `persist.traced.enable=0`，由系统原生停止 `traced` / `traced_probes`。
+   - **零轮询关闭 MiSight 采集**（`STOP_MISIGHT=0`，默认关，HyperOS 自动检测）：通过同一 `inotifyd` 监听 `/data/miuilog/misight/misight.pid` 在复活瞬间停止，无需 30 分钟轮询看门狗，带防拉锯熔断。
+4. **外置状态目录 & 彻底无损卸载**
+   - 用户配置与原始备份均保存在 `/data/adb/hyper_trim_state/`，通过 KernelSU 在线更新或重刷 Zip 不会冲掉原始掩码与配置。
+   - `uninstall.sh` 专门适配 KernelSU `post-fs-data` 早启卸载机制：在模块目录删除前读入备份并经 `setsid` 脱离后台，等开机与基带就绪后无损还原双卡 5G、智能双卡与遥测属性/进程，清空所有运行态与状态目录。
+
+## 安装与在线更新
+
+1. 在 [Releases](https://github.com/Ma6302/HyperTrim/releases) 下载最新 `HyperTrim-v*.zip`；
+2. 在 KernelSU / SukiSU Manager 中选择「从本地安装」并重启；
+3. 打开模块 WebUI 按需勾选 Doze 应用与网络策略（也支持通过模块卡片「操作」按钮执行快速状态体检与同步）；
+4. 后续版本支持在 KernelSU / SukiSU 模块页直接点击在线更新（`updateJson`）。
+
+## 边界声明
+
+- 不修改系统分区、不注入 Zygisk、不锁死 `core_ctl` / `migt`、不定时 `drop_caches`、不无差别杀后台。
+- 实机开发与验证环境：Xiaomi 17（`pudding` / SM8850 / Android 17 / HyperOS OS4 / SukiSU Ultra）。

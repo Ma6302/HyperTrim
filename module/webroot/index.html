@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>HyperTrim</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-title-group">
+        <h1 class="brand-title">HyperTrim</h1>
+        <span class="version-pill mono" id="header-version">v2.0.0</span>
+        <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+        <span>刷新</span>
+      </button>
+    </header>
+
+    <main class="main-scroll" id="main-scroll">
+      <!-- Tab 1: 概览 -->
+      <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <article class="rf-panel" aria-label="射频与双卡状态">
+          <div class="rf-panel-head">
+            <span class="rf-panel-title">双卡射频状态</span>
+            <span class="rf-net-readout mono" id="ov-gsm-net">--</span>
+          </div>
+          <div class="sim-list" id="ov-sim-list">
+            <div class="empty-inline">正在读取双卡信息...</div>
+          </div>
+          <div class="rf-meta-bar" id="ov-rf-meta">
+            <span class="meta-chip" id="ov-chip-wifi">Wi-Fi --</span>
+            <span class="meta-chip" id="ov-chip-data">移动数据 --</span>
+            <span class="meta-chip" id="ov-chip-smart">智能双卡 --</span>
+          </div>
+        </article>
+
+        <div class="section-block">
+          <h2 class="section-title">运行状态</h2>
+          <div class="group-list">
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">事件守护进程</div>
+                <div class="row-sub mono" id="ov-watcher-sub">inotifyd · 检查中</div>
+              </div>
+              <span class="status-badge" id="ov-watcher-badge">--</span>
+            </div>
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">Doze 白名单精简</div>
+                <div class="row-sub" id="ov-doze-sub">等待扫描</div>
+              </div>
+              <span class="status-badge" id="ov-doze-badge">--</span>
+            </div>
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">后台采集减负</div>
+                <div class="row-sub" id="ov-tele-sub">Perfetto / MiSight</div>
+              </div>
+              <span class="status-badge" id="ov-tele-badge">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary" id="btn-sync-now">立即全量同步</button>
+          <button type="button" class="btn btn-secondary" id="btn-restore-sim-ov">恢复双卡 5G</button>
+        </div>
+      </section>
+
+      <!-- Tab 2: Doze 白名单 -->
+      <section class="tab-panel" id="panel-doze" role="tabpanel" aria-labelledby="tab-doze" hidden>
+        <div class="doze-toolbar">
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="search" id="doze-search" class="search-input" placeholder="搜索应用名或包名..." autocomplete="off">
+          </div>
+          <button type="button" class="btn-chip" id="btn-rescan-doze">重扫</button>
+        </div>
+
+        <div class="filter-row" role="tablist" aria-label="白名单筛选">
+          <button type="button" class="filter-pill is-active" data-filter="all">全部 <span id="cnt-all">0</span></button>
+          <button type="button" class="filter-pill" data-filter="trimmed">已精简 <span id="cnt-trimmed">0</span></button>
+          <button type="button" class="filter-pill" data-filter="exempt">豁免中 <span id="cnt-exempt">0</span></button>
+        </div>
+
+        <p class="helper-note">开启开关即立刻将该应用移出系统 Doze 省电豁免白名单，并写入配置防止系统回写。</p>
+
+        <div class="group-list app-list" id="doze-app-list">
+          <div class="empty-inline">正在扫描 Doze 白名单...</div>
+        </div>
+
+        <details class="sys-details" id="sys-doze-details">
+          <summary class="sys-summary">
+            <span>系统内置只读白名单（不可热移除）</span>
+            <span class="mono" id="cnt-system">0</span>
+          </summary>
+          <div class="sys-list" id="doze-sys-list"></div>
+        </details>
+      </section>
+
+      <!-- Tab 3: 策略配置 -->
+      <section class="tab-panel" id="panel-tuning" role="tabpanel" aria-labelledby="tab-tuning" hidden>
+        <div class="section-block">
+          <h2 class="section-title">蜂窝与双卡策略</h2>
+          <div class="group-list">
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">上网卡 5G 自动跟随</div>
+                <div class="row-sub">主上网卡启用 5G，非上网副卡回退 4G 保留 VoLTE</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="AUTO_5G_FOLLOW_DATA">
+            </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">联动关闭智能双卡</div>
+                <div class="row-sub">双卡下无损关闭系统智能切卡与并发加速，卸载恢复原值</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="DISABLE_SMART_DUAL_SIM">
+            </label>
+
+            <div class="setting-col">
+              <div class="row-copy">
+                <div class="row-label">闲时双卡回退 4G</div>
+                <div class="row-sub">关闭移动数据或连接 Wi-Fi 时主卡同步降 4G 省电</div>
+              </div>
+              <div class="segmented" id="seg-idle-4g" role="radiogroup" aria-label="闲时双卡回退 4G 模式">
+                <button type="button" class="seg-btn" data-mode="off">关闭</button>
+                <button type="button" class="seg-btn" data-mode="nodata">仅关流量</button>
+                <button type="button" class="seg-btn" data-mode="wifi_and_nodata">Wi-Fi / 关流量</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">切卡与断网恢复防抖</div>
+                <div class="row-sub">切卡或离开 Wi-Fi 后等待恢复 5G 的秒数（1–30s）</div>
+              </div>
+              <div class="stepper" data-conf="SIM_DEBOUNCE_SEC" data-min="1" data-max="30">
+                <button type="button" class="step-btn" data-delta="-1" aria-label="减少切卡防抖">−</button>
+                <span class="step-val mono" id="val-sim-deb">3s</span>
+                <button type="button" class="step-btn" data-delta="1" aria-label="增加切卡防抖">+</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">连 Wi-Fi 降 4G 防抖</div>
+                <div class="row-sub">确认 Wi-Fi 稳定后再降 4G，防边缘闪断（3–60s）</div>
+              </div>
+              <div class="stepper" data-conf="WIFI_4G_DEBOUNCE_SEC" data-min="3" data-max="60">
+                <button type="button" class="step-btn" data-delta="-1" aria-label="减少 Wi-Fi 防抖">−</button>
+                <span class="step-val mono" id="val-wifi-deb">10s</span>
+                <button type="button" class="step-btn" data-delta="1" aria-label="增加 Wi-Fi 防抖">+</button>
+              </div>
+            </div>
+
+            <div class="setting-col">
+              <div class="row-copy">
+                <div class="row-label">原始掩码备份</div>
+                <div class="row-sub mono" id="tuning-orig-masks">等待读取...</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-sim-tuning">恢复双卡 5G 与智能双卡原值</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <h2 class="section-title">Doze 与后台采集减负</h2>
+          <div class="group-list">
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">Doze 白名单精简</div>
+                <div class="row-sub">开机两轮移出你在 Doze 页勾选的应用</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="DOZE_TRIM">
+            </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">Doze 实时防回写</div>
+                <div class="row-sub">复用单 inotifyd 监听 deviceidle.xml，内置防拉锯熔断</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="DOZE_WATCH">
+            </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">关闭 Perfetto 追踪</div>
+                <div class="row-sub">停用常驻 traced / traced_probes，卸载自动还原</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="STOP_PERFETTO">
+            </label>
+
+            <label class="setting-row" id="row-misight">
+              <div class="row-copy">
+                <div class="row-label">零轮询关闭 MiSight 采集</div>
+                <div class="row-sub" id="sub-misight">仅 HyperOS 可用，监听 misight.pid 替代定时看门狗</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="STOP_MISIGHT" id="toggle-misight">
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: 日志与更新 -->
+      <section class="tab-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+        <div class="section-block">
+          <div class="log-head">
+            <div class="segmented segmented-compact" id="seg-log-kind" role="tablist" aria-label="日志分类">
+              <button type="button" class="seg-btn is-active" data-log="run">主日志</button>
+              <button type="button" class="seg-btn" data-log="sim">双卡 5G</button>
+              <button type="button" class="seg-btn" data-log="telemetry">采集减负</button>
+            </div>
+            <button type="button" class="btn-chip btn-chip-danger" id="btn-clear-log">清空</button>
+          </div>
+          <pre class="log-viewer mono" id="log-content">正在读取日志...</pre>
+        </div>
+
+        <div class="section-block">
+          <h2 class="section-title">版本与在线更新</h2>
+          <div class="group-list">
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">当前版本</div>
+                <div class="row-sub mono" id="about-version">v2.0.0 (200)</div>
+              </div>
+              <span class="status-badge" id="about-update-badge">未检查</span>
+            </div>
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">开源仓库</div>
+                <div class="row-sub mono">Ma6302/HyperTrim</div>
+              </div>
+              <button type="button" class="btn-chip" id="btn-check-update">检查更新</button>
+            </div>
+            <div class="setting-col" id="update-detail-box" hidden>
+              <div class="row-sub" id="update-detail-text"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" role="tablist" aria-label="主导航">
+      <button type="button" class="nav-item is-active" id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>
+          <rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>
+        </svg>
+        <span>概览</span>
+      </button>
+      <button type="button" class="nav-item" id="tab-doze" role="tab" aria-selected="false" aria-controls="panel-doze" data-tab="doze">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+        </svg>
+        <span>Doze</span>
+      </button>
+      <button type="button" class="nav-item" id="tab-tuning" role="tab" aria-selected="false" aria-controls="panel-tuning" data-tab="tuning">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+          <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+          <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+        </svg>
+        <span>策略</span>
+      </button>
+      <button type="button" class="nav-item" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>
+        </svg>
+        <span>日志</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 原生模态确认框（遵循 Modern Web Guidance <dialog> 规范） -->
+  <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title" closedby="any">
+    <h1 id="confirm-title" class="dialog-title">确认操作</h1>
+    <p id="confirm-desc" class="dialog-desc"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>取消</button>
+      <button type="submit" value="confirm" class="btn btn-primary" id="confirm-ok-btn">确认</button>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

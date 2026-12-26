@@ -1,0 +1,96 @@
+#!/system/bin/sh
+# HyperTrim 公共路径与辅助函数（由各脚本确定 MODDIR 后 source）
+
+STATEDIR="/data/adb/hyper_trim_state"
+LOGDIR="$STATEDIR/logs"
+CONF="$STATEDIR/config.conf"
+SEEN_FILE="$STATEDIR/doze_seen.list"
+RUNDIR="/dev/.hyper_trim"
+PIDFILE="$RUNDIR/inotify.pid"
+WIFI_PIDFILE="$RUNDIR/wifi_watch.pid"
+WIFI_IP_PIDFILE="$RUNDIR/wifi_ip.pid"
+
+find_busybox() {
+    for _bb in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /data/adb/magisk/busybox; do
+        [ -x "$_bb" ] && { echo "$_bb"; return 0; }
+    done
+    command -v busybox 2>/dev/null || return 1
+}
+
+ensure_dirs() {
+    mkdir -p "$STATEDIR" "$LOGDIR" "$RUNDIR" 2>/dev/null
+    if [ ! -f "$CONF" ] && [ -f "$MODDIR/config.conf" ]; then
+        cp -f "$MODDIR/config.conf" "$CONF" 2>/dev/null || true
+    fi
+}
+
+is_uint() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+get_conf() {
+    _key="$1"
+    _def="$2"
+    [ -f "$CONF" ] || { echo "$_def"; return 0; }
+    _val="$(grep -E "^[[:space:]]*${_key}=" "$CONF" 2>/dev/null | tail -n 1 | cut -d= -f2- | sed 's/#.*//' | tr -d ' \t\r\n')"
+    [ -n "$_val" ] && echo "$_val" || echo "$_def"
+}
+
+set_conf() {
+    _key="$1"
+    _val="$2"
+    ensure_dirs
+    if grep -qE "^[[:space:]]*${_key}=" "$CONF" 2>/dev/null; then
+        awk -v k="$_key" -v v="$_val" '
+            $0 ~ "^[[:space:]]*" k "=" {
+                if (!done) { print k "=" v; done=1 }
+                next
+            }
+            { print }
+        ' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+    else
+        awk -v k="$_key" -v v="$_val" '
+            BEGIN { ins=0 }
+            !ins && /^[[:space:]]*#/ { print; next }
+            !ins && /^[[:space:]]*[A-Z0-9_]+=/ { print; next }
+            !ins { print k "=" v; ins=1 }
+            { print }
+            END { if (!ins) print k "=" v }
+        ' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+    fi
+}
+
+log_line() {
+    _lfile="$1"
+    shift
+    mkdir -p "$LOGDIR" 2>/dev/null
+    if [ -f "$_lfile" ] && [ "$(wc -c < "$_lfile" 2>/dev/null || echo 0)" -gt 65536 ]; then
+        tail -n 200 "$_lfile" > "$_lfile.tmp" 2>/dev/null && mv -f "$_lfile.tmp" "$_lfile"
+    fi
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$_lfile"
+}
+
+# 红线硬保护：绝不将 sshd 强依赖应用移出 Doze 白名单
+is_protected_pkg() {
+    case "$1" in
+        com.dsharnessmobile.shell) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+json_escape() {
+    printf '%s' "$1" | awk '
+        BEGIN { ORS="" }
+        {
+            gsub(/\\/, "\\\\")
+            gsub(/"/, "\\\"")
+            gsub(/\r/, "")
+            gsub(/\t/, "\\t")
+            if (NR > 1) printf "\\n"
+            printf "%s", $0
+        }
+    '
+}
