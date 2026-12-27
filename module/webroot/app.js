@@ -71,6 +71,7 @@
     config: {
       DOZE_TRIM: 1,
       DOZE_WATCH: 1,
+      RESTRICT_TRIMMED_BG: 0,
       AUTO_5G_FOLLOW_DATA: 1,
       DISABLE_SMART_DUAL_SIM: 1,
       IDLE_4G_MODE: 'off',
@@ -78,6 +79,8 @@
       WIFI_4G_DEBOUNCE_SEC: 10,
       STOP_PERFETTO: 1,
       STOP_MISIGHT: 1,
+      DISABLE_WIFI_SCAN: 0,
+      DISABLE_BLE_SCAN: 0,
     },
     trimmed: new Set([
       'com.taobao.taobao',
@@ -86,6 +89,7 @@
       'com.miui.greenguard',
       'com.eg.android.AlipayGphone',
     ]),
+    bgRestricted: new Set(),
     user: new Set([
       'com.tencent.mm',
       'com.tencent.mobileqq',
@@ -121,14 +125,15 @@
   };
 
   function mockStatus() {
-    const idleBoth4g = mockStore.config.IDLE_4G_MODE !== 'off';
+    const idleBoth4g = mockStore.config.AUTO_5G_FOLLOW_DATA === 1 && mockStore.config.IDLE_4G_MODE !== 'off';
+    const auto5g = mockStore.config.AUTO_5G_FOLLOW_DATA === 1;
     return {
       ok: true,
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.0.0',
-        versionCode: 200,
+        version: 'v2.1.0',
+        versionCode: 210,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -136,30 +141,31 @@
       watcher: {
         running: true,
         pid: 27288,
-        rssKb: 632,
-        wifiWatchRunning: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata',
-        wifiWatchPid: mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata' ? 28102 : 0,
+        rssKb: 524,
+        wifiWatchRunning: auto5g && mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata',
+        wifiWatchPid: auto5g && mockStore.config.IDLE_4G_MODE === 'wifi_and_nodata' ? 28102 : 0,
       },
       doze: {
         userCount: mockStore.user.size,
         trimmedCount: mockStore.trimmed.size,
         pendingCount: 0,
         systemCount: mockStore.system.length,
+        bgRestrictedCount: mockStore.bgRestricted.size,
       },
       sim: {
         activeSub: '1',
         prefSub: '1',
-        mobileData: '0',
+        mobileData: '1',
         airplane: '0',
         wifiConnected: true,
-        gsmNetworkType: idleBoth4g ? 'LTE,LTE' : 'LTE,NR_SA',
+        gsmNetworkType: idleBoth4g ? 'LTE,LTE' : (auto5g ? 'LTE,NR_SA' : 'NR_SA,NR_SA'),
         idleBoth4g,
         slots: [
-          { subId: '2', slot: 0, name: '中国广电', mask: '266240', orig: '790528', mode: '4G', isData: false },
+          { subId: '2', slot: 0, name: '中国广电', mask: auto5g ? '266240' : '790528', orig: '790528', mode: auto5g ? '4G' : '5G', isData: false },
           { subId: '1', slot: 1, name: '中国移动', mask: idleBoth4g ? '381831' : '906119', orig: '906119', mode: idleBoth4g ? '4G' : '5G', isData: true },
         ],
         smartDual: {
-          smart_dual_sim: '0',
+          smart_dual_sim: mockStore.config.DISABLE_SMART_DUAL_SIM ? '0' : '1',
           dual_mobile_data: '0',
           application_dual_mobile_data: '0',
           vice_slot_volte_data_enabled: '0',
@@ -171,15 +177,42 @@
         misightSupported: true,
         misightRunning: mockStore.config.STOP_MISIGHT === 0,
         misightProp: String(mockStore.config.STOP_MISIGHT === 1 ? 0 : 1),
+        wifiScanAlways: mockStore.config.DISABLE_WIFI_SCAN === 1 ? '0' : '1',
+        bleScanAlways: mockStore.config.DISABLE_BLE_SCAN === 1 ? '0' : 'null',
+      },
+      health: {
+        dozeFuseActive: false,
+        dozeFuseRemainSec: 0,
+        misightFuseActive: false,
+        misightFuseRemainSec: 0,
+        coreCtlLocked: '',
       },
     };
   }
 
   function mockApi(args) {
     const [cmd, a1, a2] = args;
-    if (cmd === 'status' || cmd === 'sync-now' || cmd === 'restore-sim') return mockStatus();
+    if (cmd === 'status' || cmd === 'sync-now') return mockStatus();
+    if (cmd === 'restore-sim') {
+      mockStore.config.AUTO_5G_FOLLOW_DATA = 0;
+      mockStore.config.DISABLE_SMART_DUAL_SIM = 0;
+      return mockStatus();
+    }
+    if (cmd === 'restore-telemetry') {
+      mockStore.config.STOP_PERFETTO = 0;
+      mockStore.config.STOP_MISIGHT = 0;
+      mockStore.config.DISABLE_WIFI_SCAN = 0;
+      mockStore.config.DISABLE_BLE_SCAN = 0;
+      return mockStatus();
+    }
     if (cmd === 'set-config') {
       mockStore.config[a1] = a1 === 'IDLE_4G_MODE' ? a2 : Number(a2);
+      if (a1 === 'RESTRICT_TRIMMED_BG') {
+        mockStore.bgRestricted.clear();
+        if (Number(a2) === 1) {
+          for (const p of mockStore.trimmed) mockStore.bgRestricted.add(p);
+        }
+      }
       return mockStatus();
     }
     if (cmd === 'doze-list') {
@@ -190,18 +223,25 @@
         trimmed: Array.from(mockStore.trimmed).sort(),
         seen,
         system: mockStore.system,
+        bgRestricted: Array.from(mockStore.bgRestricted).sort(),
         protected: ['com.dsharnessmobile.shell'],
       };
     }
     if (cmd === 'doze-toggle') {
+      let bgRestricted = false;
       if (a2 === 'trim') {
         mockStore.trimmed.add(a1);
         mockStore.user.delete(a1);
+        if (mockStore.config.RESTRICT_TRIMMED_BG === 1) {
+          mockStore.bgRestricted.add(a1);
+          bgRestricted = true;
+        }
       } else {
         mockStore.trimmed.delete(a1);
         mockStore.user.add(a1);
+        mockStore.bgRestricted.delete(a1);
       }
-      return { ok: true, pkg: a1, action: a2 };
+      return { ok: true, pkg: a1, action: a2, bgRestricted };
     }
     if (cmd === 'logs') return { ok: true, name: a1, content: mockStore.logs[a1] || '' };
     if (cmd === 'clear-logs') {
@@ -330,12 +370,36 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.0.0';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.1.0';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
 
+    // Conditional health & fuse alert banner (hidden when everything is healthy)
+    const health = st.health || {};
+    const alerts = [];
+    if (health.coreCtlLocked) {
+      alerts.push(`检测到 core_ctl 节点被锁为只读（${health.coreCtlLocked}），可能由其他调优模块更新引入，易导致 PERFHAL 报错或核无法休眠。`);
+    }
+    if (health.dozeFuseActive) {
+      const mins = Math.max(1, Math.ceil((Number(health.dozeFuseRemainSec) || 0) / 60));
+      alerts.push(`Doze 防回写已触发熔断冷却（剩余约 ${mins} 分钟），点「立即全量同步」可重置。`);
+    }
+    if (health.misightFuseActive) {
+      const mins = Math.max(1, Math.ceil((Number(health.misightFuseRemainSec) || 0) / 60));
+      alerts.push(`MiSight 压制已触发熔断冷却（剩余约 ${mins} 分钟），点「立即全量同步」可重置。`);
+    }
+    const alertEl = document.getElementById('ov-health-alert');
+    if (alerts.length > 0) {
+      alertEl.textContent = alerts.join('\n');
+      alertEl.hidden = false;
+    } else {
+      alertEl.textContent = '';
+      alertEl.hidden = true;
+    }
+
     const slots = st.sim.slots || [];
+    document.getElementById('ov-rf-title').textContent = slots.length === 1 ? '单卡射频仪' : '双卡射频仪';
     const any5g = slots.some((s) => s.mode === '5G');
     document.getElementById('ov-rf-dot').classList.toggle('is-5g', any5g);
 
@@ -415,8 +479,13 @@
 
     const dBadge = document.getElementById('ov-doze-badge');
     const dSub = document.getElementById('ov-doze-sub');
-    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · user 白名单 ${st.doze.userCount} 项`;
-    if (st.doze.pendingCount > 0) {
+    const bgCnt = Number(st.doze.bgRestrictedCount || 0);
+    const bgSuffix = bgCnt > 0 ? ` · 后台限 ${bgCnt}` : '';
+    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · user 白名单 ${st.doze.userCount} 项${bgSuffix}`;
+    if (health.dozeFuseActive) {
+      dBadge.textContent = '熔断冷却';
+      dBadge.className = 'status-badge is-warn';
+    } else if (st.doze.pendingCount > 0) {
       dBadge.textContent = `待清理 ${st.doze.pendingCount}`;
       dBadge.className = 'status-badge is-warn';
     } else {
@@ -426,12 +495,34 @@
 
     const tBadge = document.getElementById('ov-tele-badge');
     const tSub = document.getElementById('ov-tele-sub');
+    const cfg = st.config || {};
     const pState = st.telemetry.tracedRunning ? '运行中' : '已停';
     const mState = !st.telemetry.misightSupported
       ? '无此服务'
       : (st.telemetry.misightRunning ? '运行中' : '已停');
-    tSub.textContent = `Perfetto ${pState} · MiSight ${mState}`;
-    if (!st.telemetry.tracedRunning) {
+    const scanOffParts = [];
+    if (st.telemetry.wifiScanAlways === '0') scanOffParts.push('Wi-Fi');
+    if (st.telemetry.bleScanAlways === '0') scanOffParts.push('BLE');
+    const scanSuffix = scanOffParts.length > 0 ? ` · ${scanOffParts.join('/')}扫已关` : '';
+    tSub.textContent = `Perfetto ${pState} · MiSight ${mState}${scanSuffix}`;
+
+    const teleMismatch = (
+      (Number(cfg.STOP_PERFETTO) === 1 && st.telemetry.tracedRunning) ||
+      (Number(cfg.STOP_MISIGHT) === 1 && st.telemetry.misightSupported && st.telemetry.misightRunning) ||
+      (Number(cfg.DISABLE_WIFI_SCAN) === 1 && st.telemetry.wifiScanAlways !== '0') ||
+      (Number(cfg.DISABLE_BLE_SCAN) === 1 && st.telemetry.bleScanAlways !== '0') ||
+      health.misightFuseActive
+    );
+    const anyTeleReduced = (
+      !st.telemetry.tracedRunning ||
+      (st.telemetry.misightSupported && !st.telemetry.misightRunning) ||
+      st.telemetry.wifiScanAlways === '0' ||
+      st.telemetry.bleScanAlways === '0'
+    );
+    if (teleMismatch) {
+      tBadge.textContent = '需关注';
+      tBadge.className = 'status-badge is-warn';
+    } else if (anyTeleReduced) {
       tBadge.textContent = '已减负';
       tBadge.className = 'status-badge is-ok';
     } else {
@@ -462,6 +553,21 @@
         : 'HyperOS MiSight 已停止，卸载或关闭后自动恢复';
     }
 
+    const wifiScanSub = document.getElementById('sub-wifi-scan');
+    if (wifiScanSub) {
+      const ws = st.telemetry.wifiScanAlways;
+      wifiScanSub.textContent = ws === '0'
+        ? '当前已关闭（wifi_scan_always_enabled=0），关闭开关或卸载还原'
+        : `当前为系统默认（${ws || 'null'}），开启后减少待机扫描唤醒`;
+    }
+    const bleScanSub = document.getElementById('sub-ble-scan');
+    if (bleScanSub) {
+      const bs = st.telemetry.bleScanAlways;
+      bleScanSub.textContent = bs === '0'
+        ? '当前已关闭（ble_scan_always_enabled=0）；使用小米妙享/蓝牙近场解锁请关闭此项'
+        : '关闭 ble_scan_always_enabled；使用小米妙享/蓝牙近场解锁请保持关闭';
+    }
+
     const mode = cfg.IDLE_4G_MODE || 'off';
     for (const btn of document.querySelectorAll('#seg-idle-4g .seg-btn')) {
       btn.classList.toggle('is-active', btn.dataset.mode === mode);
@@ -483,6 +589,7 @@
 
     const userSet = new Set(dz.user || []);
     const trimSet = new Set(dz.trimmed || []);
+    const bgSet = new Set(dz.bgRestricted || []);
     const protSet = new Set(dz.protected || []);
     const allPkgs = Array.from(new Set([...(dz.user || []), ...(dz.trimmed || []), ...(dz.seen || [])]));
 
@@ -571,6 +678,12 @@
           t.textContent = '建议保留';
           titleLine.appendChild(t);
         }
+        if (bgSet.has(pkg)) {
+          const t = document.createElement('span');
+          t.className = 'tag tag-bg';
+          t.textContent = '后台受限';
+          titleLine.appendChild(t);
+        }
 
         const pkgSpan = document.createElement('div');
         pkgSpan.className = 'app-pkg mono';
@@ -597,9 +710,32 @@
             row.classList.add('is-busy');
             toggle.disabled = true;
             try {
-              await apiCall(['doze-toggle', pkg, wantTrim ? 'trim' : 'restore']);
+              const res = await apiCall(['doze-toggle', pkg, wantTrim ? 'trim' : 'restore']);
+              // Local state update avoids 2 extra ksu.exec round-trips per tap
+              const uSet = new Set(state.doze.user || []);
+              const tSet = new Set(state.doze.trimmed || []);
+              const bSet = new Set(state.doze.bgRestricted || []);
+              if (wantTrim) {
+                tSet.add(pkg);
+                uSet.delete(pkg);
+                if (res.bgRestricted) bSet.add(pkg);
+              } else {
+                tSet.delete(pkg);
+                uSet.add(pkg);
+                bSet.delete(pkg);
+              }
+              state.doze.user = Array.from(uSet).sort();
+              state.doze.trimmed = Array.from(tSet).sort();
+              state.doze.bgRestricted = Array.from(bSet).sort();
+              if (state.status?.doze) {
+                state.status.doze.userCount = state.doze.user.length;
+                state.status.doze.trimmedCount = state.doze.trimmed.length;
+                state.status.doze.bgRestrictedCount = state.doze.bgRestricted.length;
+                state.status.doze.pendingCount = state.doze.trimmed.filter((p) => uSet.has(p)).length;
+              }
+              renderDoze();
+              renderOverview();
               showToast(wantTrim ? `已移出「${label}」` : `已恢复「${label}」`);
-              await Promise.all([loadDoze(), loadStatus()]);
             } catch (err) {
               toggle.checked = !wantTrim;
               showToast(`操作失败：${err.message}`);
@@ -735,7 +871,7 @@
   async function handleRestoreSim() {
     const ok = await confirmAction(
       '恢复双卡 5G 与智能双卡原值？',
-      '将把两张 SIM 卡恢复至原始 5G 掩码，并还原此前关闭的系统智能双卡开关。',
+      '将关闭 5G 自动跟随与智能双卡联动，把双卡恢复至原始 5G 掩码并还原系统智能双卡开关。',
       '恢复原值'
     );
     if (!ok) return;
@@ -750,6 +886,22 @@
 
   document.getElementById('btn-restore-sim-ov').addEventListener('click', handleRestoreSim);
   document.getElementById('btn-restore-sim-tuning').addEventListener('click', handleRestoreSim);
+
+  document.getElementById('btn-restore-telemetry').addEventListener('click', async () => {
+    const ok = await confirmAction(
+      '恢复采集与无线扫描原值？',
+      '将关闭 Perfetto、MiSight 与 Wi-Fi/蓝牙静默扫描减负，并还原所有系统属性、服务与扫描设置原值。',
+      '恢复原值'
+    );
+    if (!ok) return;
+    try {
+      const st = await apiCall(['restore-telemetry']);
+      applyStatus(st);
+      showToast('已恢复采集与扫描原值');
+    } catch (err) {
+      showToast(`恢复失败：${err.message}`);
+    }
+  });
 
   // Doze search & filter
   document.getElementById('doze-search').addEventListener('input', (e) => {
@@ -779,6 +931,7 @@
         try {
           const st = await apiCall(['set-config', key, val]);
           applyStatus(st);
+          if (key === 'RESTRICT_TRIMMED_BG') state.doze = null;
           showToast('已即时生效');
         } catch (err) {
           input.checked = !input.checked;

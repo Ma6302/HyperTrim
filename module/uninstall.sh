@@ -11,7 +11,7 @@ find_busybox() {
     command -v busybox 2>/dev/null || return 1
 }
 
-# 1. 停止所有由本模块拉起的常驻与后台进程
+# 1. 停止所有由本模块拉起的常驻与后台进程（精确按 PID 结束，不误杀外部 ip monitor）
 for _pf in "$RUNDIR/inotify.pid" "$RUNDIR/wifi_ip.pid" "$RUNDIR/wifi_watch.pid"; do
     if [ -f "$_pf" ]; then
         _pid="$(cat "$_pf" 2>/dev/null | tr -d ' \t\r\n')"
@@ -20,18 +20,32 @@ for _pf in "$RUNDIR/inotify.pid" "$RUNDIR/wifi_ip.pid" "$RUNDIR/wifi_watch.pid";
 done
 pkill -f "inotifyd .*/hyper_trim/on_event.sh" 2>/dev/null || true
 pkill -f "hyper_trim/wifi_watch.sh" 2>/dev/null || true
-pkill -f "ip -o monitor address" 2>/dev/null || true
 pkill -f "hyper_trim/sim_5g_follow.sh --worker" 2>/dev/null || true
 pkill -f "hyper_trim/service.sh --doze-worker" 2>/dev/null || true
 pkill -f "hyper_trim/telemetry.sh --misight-worker" 2>/dev/null || true
 
-# 2. 在目录删除前，将所有原始备份读入内存变量
+# 2. 在目录删除前，将所有原始备份与精简包名读入内存变量
 SAVED_MASKS=""
 [ -f "$STATEDIR/sim_masks.state" ] && SAVED_MASKS="$(cat "$STATEDIR/sim_masks.state" 2>/dev/null | tr -d '\r')"
 SAVED_SMART=""
 [ -f "$STATEDIR/smart_dual_sim.state" ] && SAVED_SMART="$(cat "$STATEDIR/smart_dual_sim.state" 2>/dev/null | tr -d '\r')"
 SAVED_TELE=""
 [ -f "$STATEDIR/telemetry.state" ] && SAVED_TELE="$(cat "$STATEDIR/telemetry.state" 2>/dev/null | tr -d '\r')"
+SAVED_SCAN=""
+[ -f "$STATEDIR/radio_scan.state" ] && SAVED_SCAN="$(cat "$STATEDIR/radio_scan.state" 2>/dev/null | tr -d '\r')"
+SAVED_APPOPS=""
+[ -f "$STATEDIR/appops_bg.state" ] && SAVED_APPOPS="$(cat "$STATEDIR/appops_bg.state" 2>/dev/null | tr -d '\r')"
+SAVED_DOZE_PKGS=""
+if [ -f "$STATEDIR/config.conf" ]; then
+    SAVED_DOZE_PKGS="$(awk '
+        {
+            sub(/#.*/, "")
+            gsub(/[ \t\r\n]/, "")
+            if ($0 == "" || index($0, "=") > 0) next
+            if (!seen[$0]++) print $0
+        }
+    ' "$STATEDIR/config.conf" 2>/dev/null)"
+fi
 
 # 3. 彻底清空运行态目录与外置持久化状态目录（零残留）
 rm -rf "$RUNDIR" "$STATEDIR" /dev/.pudding_doze_trim /dev/.pudding_sim_lock /dev/.pudding_sim_dirty /dev/.pudding_sim_state
@@ -41,14 +55,21 @@ RESTORE_BODY="$(cat <<'__HYPER_TRIM_RESTORE_EOF__'
 SAVED_MASKS="$1"
 SAVED_SMART="$2"
 SAVED_TELE="$3"
+SAVED_SCAN="$4"
+SAVED_APPOPS="$5"
+SAVED_DOZE_PKGS="$6"
 NR_BIT=524288
 
-wait_boot_and_isub() {
+wait_boot() {
     i=0
     while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$i" -lt 120 ]; do
         sleep 2
         i=$((i + 1))
     done
+    [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]
+}
+
+wait_isub() {
     j=0
     while [ "$j" -lt 30 ]; do
         sims="$(dumpsys isub 2>/dev/null | grep 'SubscriptionInfoInternal:')"
@@ -85,6 +106,45 @@ EOF
     if [ "$restart_misight" = "1" ] && [ -x /system_ext/bin/misight ]; then
         setprop ctl.start misight >/dev/null 2>&1 || true
     fi
+}
+
+restore_radio_scan() {
+    [ -n "$SAVED_SCAN" ] || return 0
+    while IFS='=' read -r k v; do
+        k="$(printf '%s' "$k" | tr -d ' \t\r\n')"
+        v="$(printf '%s' "$v" | tr -d ' \t\r\n')"
+        [ -z "$k" ] && continue
+        if [ "$v" = "__UNSET__" ]; then
+            cmd settings delete global "$k" >/dev/null 2>&1 || true
+        elif [ -n "$v" ]; then
+            cmd settings put global "$k" "$v" >/dev/null 2>&1 || true
+        fi
+    done <<EOF
+$SAVED_SCAN
+EOF
+}
+
+restore_appops_bg() {
+    [ -n "$SAVED_APPOPS" ] || return 0
+    while IFS='=' read -r p m; do
+        p="$(printf '%s' "$p" | tr -d ' \t\r\n')"
+        m="$(printf '%s' "$m" | tr -d ' \t\r\n')"
+        [ -z "$p" ] || [ -z "$m" ] && continue
+        cmd appops set "$p" RUN_ANY_IN_BACKGROUND "$m" >/dev/null 2>&1 || true
+    done <<EOF
+$SAVED_APPOPS
+EOF
+}
+
+restore_doze_pkgs() {
+    [ -n "$SAVED_DOZE_PKGS" ] || return 0
+    while IFS= read -r p; do
+        p="$(printf '%s' "$p" | tr -d ' \t\r\n')"
+        [ -z "$p" ] && continue
+        dumpsys deviceidle whitelist "+$p" >/dev/null 2>&1 || true
+    done <<EOF
+$SAVED_DOZE_PKGS
+EOF
 }
 
 restore_smart() {
@@ -148,23 +208,28 @@ EOF
 }
 
 if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; then
-    wait_boot_and_isub || { restore_telemetry; exit 0; }
+    wait_boot || { restore_telemetry; exit 0; }
     sleep 5
 fi
 restore_telemetry
+restore_radio_scan
+restore_appops_bg
+restore_doze_pkgs
 restore_smart
-restore_sims_once || { sleep 8; restore_sims_once || true; }
+if wait_isub; then
+    restore_sims_once || { sleep 8; restore_sims_once || true; }
+fi
 __HYPER_TRIM_RESTORE_EOF__
 )"
 
 if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" >/dev/null 2>&1 || true
+    /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" >/dev/null 2>&1 || true
 else
     BB="$(find_busybox)"
     if [ -n "$BB" ]; then
-        nohup "$BB" setsid /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" </dev/null >/dev/null 2>&1 &
+        nohup "$BB" setsid /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" </dev/null >/dev/null 2>&1 &
     else
-        nohup /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" </dev/null >/dev/null 2>&1 &
+        nohup /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" </dev/null >/dev/null 2>&1 &
     fi
 fi
 exit 0

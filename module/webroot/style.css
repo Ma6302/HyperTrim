@@ -399,6 +399,23 @@ body {
   font-weight: 500;
 }
 
+.alert-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--sig-warn-bg);
+  color: var(--sig-warn);
+  border: 1px solid color-mix(in srgb, var(--sig-warn) 24%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.alert-banner[hidden] {
+  display: none;
+}
+
 /* Section & Group Lists */
 .section-block {
   margin-bottom: 16px;
@@ -793,6 +810,12 @@ summary:focus-visible {
 .tag-lock {
   background: var(--sig-5g-bg);
   color: var(--sig-5g);
+}
+
+.tag-bg {
+  background: var(--bg-recessed);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
 }
 
 .lock-mark {

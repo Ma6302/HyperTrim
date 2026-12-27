@@ -46,6 +46,7 @@ if [ -f "$CONF" ]; then
     ui_print "- Preserving existing config in $STATEDIR"
     ensure_key "$CONF" "DOZE_TRIM" "1"
     ensure_key "$CONF" "DOZE_WATCH" "1"
+    ensure_key "$CONF" "RESTRICT_TRIMMED_BG" "0"
     ensure_key "$CONF" "AUTO_5G_FOLLOW_DATA" "1"
     ensure_key "$CONF" "DISABLE_SMART_DUAL_SIM" "1"
     ensure_key "$CONF" "IDLE_4G_MODE" "off"
@@ -53,11 +54,14 @@ if [ -f "$CONF" ]; then
     ensure_key "$CONF" "WIFI_4G_DEBOUNCE_SEC" "10"
     ensure_key "$CONF" "STOP_PERFETTO" "1"
     ensure_key "$CONF" "STOP_MISIGHT" "1"
+    ensure_key "$CONF" "DISABLE_WIFI_SCAN" "0"
+    ensure_key "$CONF" "DISABLE_BLE_SCAN" "0"
 elif [ -d "$LEGACY_DIR" ] && [ -f "$LEGACY_DIR/config.conf" ]; then
     ui_print "- Migrating legacy pudding_doze_trim configuration & backups..."
     tr -d '\r' < "$LEGACY_DIR/config.conf" > "$CONF"
     ensure_key "$CONF" "DOZE_TRIM" "1"
     ensure_key "$CONF" "DOZE_WATCH" "1"
+    ensure_key "$CONF" "RESTRICT_TRIMMED_BG" "0"
     ensure_key "$CONF" "AUTO_5G_FOLLOW_DATA" "1"
     ensure_key "$CONF" "DISABLE_SMART_DUAL_SIM" "1"
     ensure_key "$CONF" "IDLE_4G_MODE" "off"
@@ -65,6 +69,8 @@ elif [ -d "$LEGACY_DIR" ] && [ -f "$LEGACY_DIR/config.conf" ]; then
     ensure_key "$CONF" "WIFI_4G_DEBOUNCE_SEC" "10"
     ensure_key "$CONF" "STOP_PERFETTO" "1"
     ensure_key "$CONF" "STOP_MISIGHT" "1"
+    ensure_key "$CONF" "DISABLE_WIFI_SCAN" "0"
+    ensure_key "$CONF" "DISABLE_BLE_SCAN" "0"
 
     if [ -f "$LEGACY_DIR/sim_masks.state" ] && [ ! -f "$STATEDIR/sim_masks.state" ]; then
         tr -d '\r' < "$LEGACY_DIR/sim_masks.state" > "$STATEDIR/sim_masks.state"

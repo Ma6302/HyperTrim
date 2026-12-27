@@ -4,6 +4,7 @@ MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 LOG="$LOGDIR/run.log"
+APPOPS_STATE="$STATEDIR/appops_bg.state"
 DOZE_LOCK="$RUNDIR/doze.lock"
 DOZE_FUSE="$RUNDIR/doze.fuse"
 DEVICEIDLE_XML="/data/system/deviceidle.xml"
@@ -48,6 +49,102 @@ user,${pkg},"*)
         esac
     done < "$CONF"
     log_line "$LOG" "[$tag] done (removed=$removed)"
+}
+
+get_appops_bg_mode() {
+    cmd appops get "$1" RUN_ANY_IN_BACKGROUND 2>/dev/null | awk '
+        /No operations/ { print "default"; found=1; exit }
+        /RUN_ANY_IN_BACKGROUND:/ {
+            s=$0
+            sub(/.*RUN_ANY_IN_BACKGROUND:[[:space:]]*/, "", s)
+            sub(/[;[:space:]].*/, "", s)
+            if (s != "") { print s; found=1; exit }
+        }
+        END { if (!found) print "default" }
+    '
+}
+
+get_saved_appops() {
+    _p="$1"
+    [ -f "$APPOPS_STATE" ] || return 1
+    awk -F= -v p="$_p" '$1 == p { v=$2 } END { if (v != "") print v }' "$APPOPS_STATE" 2>/dev/null
+}
+
+save_appops_once() {
+    _p="$1"
+    _m="$2"
+    ensure_dirs
+    touch "$APPOPS_STATE"
+    [ -n "$(get_saved_appops "$_p")" ] && return 0
+    printf '%s=%s\n' "$_p" "$_m" >> "$APPOPS_STATE"
+}
+
+del_saved_appops() {
+    _p="$1"
+    [ -f "$APPOPS_STATE" ] || return 0
+    awk -F= -v p="$_p" '$1 != p { print }' "$APPOPS_STATE" > "$APPOPS_STATE.tmp" 2>/dev/null || : > "$APPOPS_STATE.tmp"
+    mv -f "$APPOPS_STATE.tmp" "$APPOPS_STATE"
+    [ -s "$APPOPS_STATE" ] || rm -f "$APPOPS_STATE"
+}
+
+apply_bg_restrict_pkg() {
+    _pkg="$1"
+    _tag="${2:-bg}"
+    [ -n "$_pkg" ] || return 0
+    is_protected_pkg "$_pkg" && return 0
+    _cur="$(get_appops_bg_mode "$_pkg")"
+    if [ "$_cur" = "ignore" ]; then
+        return 0
+    fi
+    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then
+        save_appops_once "$_pkg" "$_cur"
+        log_line "$LOG" "[$_tag] bg-restrict $_pkg ($_cur -> ignore)"
+    fi
+}
+
+restore_bg_restrict_pkg() {
+    _pkg="$1"
+    _tag="${2:-bg}"
+    [ -n "$_pkg" ] || return 0
+    _orig="$(get_saved_appops "$_pkg")"
+    [ -n "$_orig" ] || return 0
+    cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND "$_orig" >/dev/null 2>&1 || true
+    del_saved_appops "$_pkg"
+    log_line "$LOG" "[$_tag] bg-restore $_pkg (-> $_orig)"
+}
+
+sync_bg_restrict() {
+    _tag="${1:-bg}"
+    [ -f "$MODDIR/disable" ] && return 0
+    ensure_dirs
+    if [ "$(get_conf RESTRICT_TRIMMED_BG 0)" = "1" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
+            [ -z "$pkg" ] && continue
+            case "$pkg" in *=*) continue ;; esac
+            is_protected_pkg "$pkg" && continue
+            apply_bg_restrict_pkg "$pkg" "$_tag"
+        done < "$CONF"
+
+        if [ -f "$APPOPS_STATE" ]; then
+            _stale="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
+            for _sp in $_stale; do
+                [ -z "$_sp" ] && continue
+                if ! awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "" && index($0, "=") == 0) print }' "$CONF" 2>/dev/null | grep -Fqx "$_sp"; then
+                    restore_bg_restrict_pkg "$_sp" "$_tag"
+                fi
+            done
+        fi
+    else
+        if [ -f "$APPOPS_STATE" ]; then
+            _all="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
+            for _ap in $_all; do
+                [ -z "$_ap" ] && continue
+                restore_bg_restrict_pkg "$_ap" "$_tag"
+            done
+            rm -f "$APPOPS_STATE"
+        fi
+    fi
 }
 
 has_target_in_xml() {
@@ -169,10 +266,56 @@ start_watchers() {
     start_wifi_watcher
 }
 
+ensure_watchers_alive() {
+    [ -f "$MODDIR/disable" ] && return 0
+    need_inotify=0
+    [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && need_inotify=1
+    [ "$(get_conf DOZE_TRIM 1)" = "1" ] && [ "$(get_conf DOZE_WATCH 1)" = "1" ] && need_inotify=1
+    need_misight=0
+    if [ "$(get_conf STOP_MISIGHT 1)" = "1" ] && [ -x /system_ext/bin/misight ] && [ -d /data/miuilog/misight ]; then
+        need_inotify=1
+        need_misight=1
+    fi
+
+    if [ "$need_inotify" -eq 1 ]; then
+        alive=0
+        cmd=""
+        if [ -f "$PIDFILE" ]; then
+            cand="$(cat "$PIDFILE" 2>/dev/null | tr -d ' \t\r\n')"
+            if is_uint "$cand" && [ -r "/proc/$cand/cmdline" ]; then
+                cmd="$(tr '\0' ' ' < "/proc/$cand/cmdline" 2>/dev/null)"
+                case "$cmd" in *inotifyd*on_event.sh*) alive=1 ;; esac
+            fi
+        fi
+        if [ "$alive" -eq 0 ]; then
+            start_watchers
+            return 0
+        fi
+        if [ "$need_misight" -eq 1 ]; then
+            case "$cmd" in
+                */data/miuilog/misight*) : ;;
+                *) start_watchers; return 0 ;;
+            esac
+        fi
+    fi
+
+    if [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && [ "$(get_conf IDLE_4G_MODE off)" = "wifi_and_nodata" ]; then
+        walive=0
+        if [ -f "$WIFI_PIDFILE" ]; then
+            wcand="$(cat "$WIFI_PIDFILE" 2>/dev/null | tr -d ' \t\r\n')"
+            if is_uint "$wcand" && [ -r "/proc/$wcand/cmdline" ]; then
+                wcmd="$(tr '\0' ' ' < "/proc/$wcand/cmdline" 2>/dev/null)"
+                case "$wcmd" in *wifi_watch.sh*) walive=1 ;; esac
+            fi
+        fi
+        [ "$walive" -eq 0 ] && start_wifi_watcher
+    fi
+}
+
 show_status() {
     ver="$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)"
     echo "=== HyperTrim ($ver) ==="
-    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1)"
+    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) BG_RESTRICT=$(get_conf RESTRICT_TRIMMED_BG 0) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1) WIFI_SCAN_OFF=$(get_conf DISABLE_WIFI_SCAN 0) BLE_SCAN_OFF=$(get_conf DISABLE_BLE_SCAN 0)"
     if [ -f "$MODDIR/disable" ]; then
         echo "Module: DISABLED"
     else
@@ -223,11 +366,25 @@ user,${pkg},"*) dirty_pkgs="$dirty_pkgs $pkg" ;;
 
 case "$1" in
     --now)
+        rm -f "$DOZE_FUSE" "$RUNDIR/misight.fuse"
         scan_doze_seen
         trim_once "manual"
+        sync_bg_restrict "manual"
         start_watchers
         sh "$MODDIR/sim_5g_follow.sh" --now
         sh "$MODDIR/telemetry.sh" --now
+        exit 0
+        ;;
+    --sync-bg-restrict)
+        sync_bg_restrict "manual"
+        exit 0
+        ;;
+    --bg-apply)
+        apply_bg_restrict_pkg "$2" "webui"
+        exit 0
+        ;;
+    --bg-restore)
+        restore_bg_restrict_pkg "$2" "webui"
         exit 0
         ;;
     --sync-watchers)
@@ -284,6 +441,7 @@ done
 sleep 45
 scan_doze_seen
 trim_once "boot+45s"
+sync_bg_restrict "boot+45s"
 start_watchers
 sh "$MODDIR/sim_5g_follow.sh" --boot
 sh "$MODDIR/telemetry.sh" --boot
@@ -291,6 +449,8 @@ sh "$MODDIR/telemetry.sh" --boot
 sleep 75
 scan_doze_seen
 trim_once "boot+120s"
+sync_bg_restrict "boot+120s"
+ensure_watchers_alive
 sh "$MODDIR/sim_5g_follow.sh" --boot
 sh "$MODDIR/telemetry.sh" --boot
 

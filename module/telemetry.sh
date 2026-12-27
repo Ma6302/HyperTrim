@@ -1,9 +1,10 @@
 #!/system/bin/sh
-# 零轮询后台采集减负：Perfetto (traced) + HyperOS MiSight (单 inotifyd 监听 misight.pid)
+# 零轮询后台采集与无线静默扫描减负：Perfetto + MiSight + Wi-Fi/BLE 后台扫描
 MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 TELE_STATE="$STATEDIR/telemetry.state"
+SCAN_STATE="$STATEDIR/radio_scan.state"
 LOG="$LOGDIR/telemetry.log"
 TELE_LOCK="$RUNDIR/telemetry.lock"
 MISIGHT_FUSE="$RUNDIR/misight.fuse"
@@ -121,26 +122,115 @@ apply_misight() {
     fi
 }
 
+get_scan_saved() {
+    _k="$1"
+    [ -f "$SCAN_STATE" ] || return 1
+    grep -E "^${_k}=" "$SCAN_STATE" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n'
+}
+
+set_scan_saved_once() {
+    _k="$1"
+    _v="$2"
+    ensure_dirs
+    touch "$SCAN_STATE"
+    grep -qE "^${_k}=" "$SCAN_STATE" 2>/dev/null && return 0
+    printf '%s=%s\n' "$_k" "$_v" >> "$SCAN_STATE"
+}
+
+del_scan_saved() {
+    _k="$1"
+    [ -f "$SCAN_STATE" ] || return 0
+    grep -vE "^${_k}=" "$SCAN_STATE" > "$SCAN_STATE.tmp" 2>/dev/null || : > "$SCAN_STATE.tmp"
+    mv -f "$SCAN_STATE.tmp" "$SCAN_STATE"
+    [ -s "$SCAN_STATE" ] || rm -f "$SCAN_STATE"
+}
+
+save_setting_orig() {
+    _key="$1"
+    _fallback="$2"
+    _target="$3"
+    grep -qE "^${_key}=" "$SCAN_STATE" 2>/dev/null && return 0
+    _cur="$(cmd settings get global "$_key" 2>/dev/null | tr -d ' \t\r\n')"
+    if [ -z "$_cur" ] || [ "$_cur" = "null" ]; then
+        set_scan_saved_once "$_key" "__UNSET__"
+    elif [ "$_cur" = "$_target" ]; then
+        set_scan_saved_once "$_key" "$_fallback"
+    else
+        set_scan_saved_once "$_key" "$_cur"
+    fi
+}
+
+restore_one_setting() {
+    _key="$1"
+    _orig="$(get_scan_saved "$_key")"
+    [ -n "$_orig" ] || return 0
+    if [ "$_orig" = "__UNSET__" ]; then
+        cmd settings delete global "$_key" >/dev/null 2>&1 || true
+        log_msg "[restore] setting global.$_key -> (deleted)"
+    else
+        cmd settings put global "$_key" "$_orig" >/dev/null 2>&1 || true
+        log_msg "[restore] setting global.$_key -> $_orig"
+    fi
+    del_scan_saved "$_key"
+}
+
+apply_radio_scan() {
+    _reason="${1:-run}"
+    [ -f "$MODDIR/disable" ] && return 0
+    ensure_dirs
+
+    if [ "$(get_conf DISABLE_WIFI_SCAN 0)" = "1" ]; then
+        save_setting_orig "wifi_scan_always_enabled" "1" "0"
+        _cur="$(cmd settings get global wifi_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
+        if [ "$_cur" != "0" ]; then
+            if cmd settings put global wifi_scan_always_enabled 0 >/dev/null 2>&1; then
+                log_msg "[$_reason] radio_scan: global.wifi_scan_always_enabled ${_cur:-null} -> 0"
+            fi
+        fi
+    else
+        restore_one_setting "wifi_scan_always_enabled"
+    fi
+
+    if [ "$(get_conf DISABLE_BLE_SCAN 0)" = "1" ]; then
+        save_setting_orig "ble_scan_always_enabled" "1" "0"
+        _cur="$(cmd settings get global ble_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
+        if [ "$_cur" != "0" ]; then
+            if cmd settings put global ble_scan_always_enabled 0 >/dev/null 2>&1; then
+                log_msg "[$_reason] radio_scan: global.ble_scan_always_enabled ${_cur:-null} -> 0"
+            fi
+        fi
+    else
+        restore_one_setting "ble_scan_always_enabled"
+    fi
+}
+
 apply_all() {
     _reason="${1:-run}"
     [ -f "$MODDIR/disable" ] && return 0
     ensure_dirs
     apply_perfetto "$_reason"
     apply_misight "$_reason"
+    apply_radio_scan "$_reason"
 }
 
 restore_all() {
-    [ -f "$TELE_STATE" ] || return 0
-    restore_one_prop "persist.traced.enable"
-    restore_one_prop "persist.log.tag.misight"
-    restore_one_prop "persist.sys.perfdebug.monitor.enable"
-    restore_one_prop "persist.sys.misight.detectswtich"
-    if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
-        del_saved "MISIGHT_STOPPED"
-        has_misight && setprop ctl.start misight >/dev/null 2>&1 || true
-        log_msg "[restore] misight: ctl.start issued"
+    if [ -f "$TELE_STATE" ]; then
+        restore_one_prop "persist.traced.enable"
+        restore_one_prop "persist.log.tag.misight"
+        restore_one_prop "persist.sys.perfdebug.monitor.enable"
+        restore_one_prop "persist.sys.misight.detectswtich"
+        if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
+            del_saved "MISIGHT_STOPPED"
+            has_misight && setprop ctl.start misight >/dev/null 2>&1 || true
+            log_msg "[restore] misight: ctl.start issued"
+        fi
+        rm -f "$TELE_STATE"
     fi
-    rm -f "$TELE_STATE"
+    if [ -f "$SCAN_STATE" ]; then
+        restore_one_setting "wifi_scan_always_enabled"
+        restore_one_setting "ble_scan_always_enabled"
+        rm -f "$SCAN_STATE"
+    fi
 }
 
 run_misight_worker_locked() {
@@ -191,8 +281,14 @@ case "$1" in
     --apply|--now|--boot)
         run_with_lock --_apply "${2:-${1#--}}"
         ;;
+    --apply-scan)
+        run_with_lock --_apply-scan "${2:-manual}"
+        ;;
     --_apply)
         apply_all "${2:-run}"
+        ;;
+    --_apply-scan)
+        apply_radio_scan "${2:-manual}"
         ;;
     --restore)
         run_with_lock --_restore

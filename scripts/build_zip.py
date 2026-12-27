@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -38,8 +39,26 @@ def is_exec_file(path: Path) -> bool:
     return path.suffix.lower() in EXEC_EXTS or path.name in EXEC_NAMES
 
 
-def build_zip(out_path: Path | None = None) -> Path:
+def verify_metadata(props: dict[str, str]) -> None:
+    update_path = ROOT / "update.json"
+    if not update_path.is_file():
+        return
+    data = json.loads(update_path.read_text(encoding="utf-8"))
+    ver = props.get("version", "")
+    vcode = props.get("versionCode", "")
+    if data.get("version") != ver:
+        raise RuntimeError(f"update.json version ({data.get('version')}) != module.prop version ({ver})")
+    if str(data.get("versionCode")) != str(vcode):
+        raise RuntimeError(f"update.json versionCode ({data.get('versionCode')}) != module.prop versionCode ({vcode})")
+    expected_zip = f"HyperTrim-{ver}.zip"
+    if not str(data.get("zipUrl", "")).endswith(expected_zip):
+        raise RuntimeError(f"update.json zipUrl ({data.get('zipUrl')}) does not end with {expected_zip}")
+
+
+def build_zip(out_path: Path | None = None, skip_checks: bool = False) -> Path:
     props = read_module_prop()
+    if not skip_checks:
+        verify_metadata(props)
     ver = props.get("version", "v0.0.0")
     if out_path is None:
         DIST_DIR.mkdir(parents=True, exist_ok=True)
@@ -74,8 +93,9 @@ def build_zip(out_path: Path | None = None) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build HyperTrim KSU flashable zip")
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output zip path")
+    parser.add_argument("--skip-checks", action="store_true", help="Skip module.prop/update.json consistency check")
     args = parser.parse_args()
-    build_zip(args.output)
+    build_zip(args.output, skip_checks=args.skip_checks)
     return 0
 
 

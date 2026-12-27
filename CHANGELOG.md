@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.1.0 (2026-12-27)
+
+### 新增功能
+- **Doze 精简应用可选联动 AppOps 后台限制**（`RESTRICT_TRIMMED_BG`，默认关）：开启后自动对 Doze 精简清单内的应用施加 `RUN_ANY_IN_BACKGROUND=ignore`（自动备份原值、受保护应用跳过），关闭开关、恢复单个应用或卸载模块时 100% 无损还原；Doze 列表实时展示「后台受限」标签。
+- **无线后台静默扫描治理**（`DISABLE_WIFI_SCAN` / `DISABLE_BLE_SCAN`，默认关）：支持一键无损关闭 `wifi_scan_always_enabled` 与 `ble_scan_always_enabled`，关闭开关或卸载自动还原原值（含 `__UNSET__` 键删除还原）。
+- **只读健康与冲突预警**：打开 WebUI 自动只读检测 `core_ctl` 权限是否被其他模块锁为只读、以及 Doze / MiSight 防拉锯熔断冷却状态，健康时零占位隐藏，异常时概览页顶部提示（点「立即全量同步」可重置熔断）。
+- **策略页新增「恢复采集与扫描原值」按钮**，接入后端 `restore-telemetry` 一键闭环还原。
+
+### 稳定性与无损体验完善
+- **升级 Wi-Fi Netlink 监听与防抖竞态修复**：`wifi_watch.sh` 升级为 `ip -o monitor address rule` 并匹配 `wlan[0-9]*` 与 `lookup rmnet_data`，覆盖 Wi-Fi 连通性验证慢、路由器断网但保留 IP 回退移动网以及双 Wi-Fi 场景；修正初始事件时尚未验证完成跳过 `WIFI_4G_DEBOUNCE_SEC` 的竞态。
+- **通话中切网防掉话保护**：`sim_5g_follow.sh` 在 `mCallState=1/2` 通话期间自动延迟基带掩码切换，避免 VoNR/VoLTE 通话进出 Wi-Fi 时掉话或断音；切网失败时记录简短 `stderr` 便于排查。
+- **开关关闭即刻对称还原**：关闭 `AUTO_5G_FOLLOW_DATA` 立即还原双卡 5G 掩码与智能双卡；关闭 `DISABLE_SMART_DUAL_SIM` 立即还原智能双卡原值；「恢复双卡 5G」同时关闭自动跟随避免下次事件重新写回 4G。
+- **彻底无损卸载补全**：`uninstall.sh` 改用 PID 精确停止本模块 `ip monitor`（不误杀外部进程），并在卸载后同步无损还原 Doze 精简应用白名单、AppOps 后台限制与无线静默扫描设置；无 SIM 设备也可独立完成还原。
+- **WebUI 与开机细节优化**：`doze-toggle` 合并为单次请求本地同步，减少 `ksu.exec` 往返卡顿；修正概览页遥测徽章综合判断；单卡设备自动显示「单卡射频仪」；`boot+120s` 增加守护进程存活与 `misight` 目标目录复检；`build_zip.py` 新增 `module.prop` 与 `update.json` 版本一致性校验。
+
 ## v2.0.1 (2026-12-27)
 
 - **修复 HyperOS 双卡下关闭 Wi-Fi 后未恢复 5G 的问题**：HyperOS 双卡切换流量开关时 `global.mobile_data` 常驻为 `0`，现改为直接读取 `telephony.registry` 的 `mIsDataEnabled` 状态（跨单双卡通用，同时修正 WebUI 概览页移动数据状态显示）。

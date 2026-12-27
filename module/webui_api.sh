@@ -4,6 +4,7 @@ MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 ensure_dirs
+APPOPS_STATE="$STATEDIR/appops_bg.state"
 NR_BIT=524288
 SMART_KEYS="smart_dual_sim dual_mobile_data application_dual_mobile_data vice_slot_volte_data_enabled"
 
@@ -53,8 +54,8 @@ list_trimmed_pkgs() {
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.0.0"
-    vcode="200"
+    ver="v2.1.0"
+    vcode="210"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -70,6 +71,7 @@ load_fast_meta_and_conf() {
 
     c_doze_trim=1
     c_doze_watch=1
+    c_bg_restrict=0
     c_auto_5g=1
     c_smart_off=1
     c_idle_mode="off"
@@ -77,6 +79,8 @@ load_fast_meta_and_conf() {
     c_wifi_deb=10
     c_perfetto=1
     c_misight=1
+    c_wifi_scan_off=0
+    c_ble_scan_off=0
     trimmed_list=""
 
     if [ -f "$CONF" ]; then
@@ -93,6 +97,7 @@ load_fast_meta_and_conf() {
                     gsub(/[^a-zA-Z0-9_]/, "", v)
                     if (k=="DOZE_TRIM") c["DOZE_TRIM"]=v
                     else if (k=="DOZE_WATCH") c["DOZE_WATCH"]=v
+                    else if (k=="RESTRICT_TRIMMED_BG") c["RESTRICT_TRIMMED_BG"]=v
                     else if (k=="AUTO_5G_FOLLOW_DATA") c["AUTO_5G_FOLLOW_DATA"]=v
                     else if (k=="DISABLE_SMART_DUAL_SIM") c["DISABLE_SMART_DUAL_SIM"]=v
                     else if (k=="IDLE_4G_MODE") c["IDLE_4G_MODE"]=v
@@ -100,6 +105,8 @@ load_fast_meta_and_conf() {
                     else if (k=="WIFI_4G_DEBOUNCE_SEC") c["WIFI_4G_DEBOUNCE_SEC"]=v
                     else if (k=="STOP_PERFETTO") c["STOP_PERFETTO"]=v
                     else if (k=="STOP_MISIGHT") c["STOP_MISIGHT"]=v
+                    else if (k=="DISABLE_WIFI_SCAN") c["DISABLE_WIFI_SCAN"]=v
+                    else if (k=="DISABLE_BLE_SCAN") c["DISABLE_BLE_SCAN"]=v
                 } else {
                     if (!seen[line]++) pkgs = (pkgs == "" ? line : pkgs "\n" line)
                 }
@@ -107,6 +114,7 @@ load_fast_meta_and_conf() {
             END {
                 if ("DOZE_TRIM" in c) print "c_doze_trim=" c["DOZE_TRIM"]
                 if ("DOZE_WATCH" in c) print "c_doze_watch=" c["DOZE_WATCH"]
+                if ("RESTRICT_TRIMMED_BG" in c) print "c_bg_restrict=" c["RESTRICT_TRIMMED_BG"]
                 if ("AUTO_5G_FOLLOW_DATA" in c) print "c_auto_5g=" c["AUTO_5G_FOLLOW_DATA"]
                 if ("DISABLE_SMART_DUAL_SIM" in c) print "c_smart_off=" c["DISABLE_SMART_DUAL_SIM"]
                 if ("IDLE_4G_MODE" in c) print "c_idle_mode=" c["IDLE_4G_MODE"]
@@ -114,6 +122,8 @@ load_fast_meta_and_conf() {
                 if ("WIFI_4G_DEBOUNCE_SEC" in c) print "c_wifi_deb=" c["WIFI_4G_DEBOUNCE_SEC"]
                 if ("STOP_PERFETTO" in c) print "c_perfetto=" c["STOP_PERFETTO"]
                 if ("STOP_MISIGHT" in c) print "c_misight=" c["STOP_MISIGHT"]
+                if ("DISABLE_WIFI_SCAN" in c) print "c_wifi_scan_off=" c["DISABLE_WIFI_SCAN"]
+                if ("DISABLE_BLE_SCAN" in c) print "c_ble_scan_off=" c["DISABLE_BLE_SCAN"]
             }
         ' "$CONF")"
         trimmed_list="$(list_trimmed_pkgs)"
@@ -280,7 +290,7 @@ cmd_status() {
     sk4="$(cmd settings get global vice_slot_volte_data_enabled 2>/dev/null | tr -d ' \t\r\n')"
     smart_json="{\"smart_dual_sim\":\"${sk1:-null}\",\"dual_mobile_data\":\"${sk2:-null}\",\"application_dual_mobile_data\":\"${sk3:-null}\",\"vice_slot_volte_data_enabled\":\"${sk4:-null}\"}"
 
-    # Telemetry state
+    # Telemetry & radio scan state
     traced_run="false"
     pidof traced >/dev/null 2>&1 && traced_run="true"
     traced_prop="$(getprop persist.traced.enable 2>/dev/null | tr -d '\r')"
@@ -291,20 +301,66 @@ cmd_status() {
     pidof misight >/dev/null 2>&1 && misight_run="true"
     misight_prop="$(getprop persist.sys.misight.detectswtich 2>/dev/null | tr -d '\r')"
 
+    wifi_scan_val="$(cmd settings get global wifi_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
+    ble_scan_val="$(cmd settings get global ble_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
+
+    bg_restrict_cnt=0
+    if [ -f "$APPOPS_STATE" ]; then
+        bg_restrict_cnt="$(grep -c '=' "$APPOPS_STATE" 2>/dev/null || true)"
+        is_uint "$bg_restrict_cnt" || bg_restrict_cnt=0
+    fi
+
+    # Health checks (read-only): fuse cooldown & core_ctl chmod a-w conflict detection
+    now_ts="$(date +%s)"
+    doze_fuse_active="false"
+    doze_fuse_rem=0
+    if [ -f "$RUNDIR/doze.fuse" ]; then
+        read -r _ds _dc < "$RUNDIR/doze.fuse" 2>/dev/null || true
+        if is_uint "$_ds" && is_uint "$_dc" && [ "$_dc" -ge 3 ] && [ $((now_ts - _ds)) -lt 1800 ]; then
+            doze_fuse_active="true"
+            doze_fuse_rem=$((1800 - (now_ts - _ds)))
+        fi
+    fi
+
+    misight_fuse_active="false"
+    misight_fuse_rem=0
+    if [ -f "$RUNDIR/misight.fuse" ]; then
+        read -r _ms _mc < "$RUNDIR/misight.fuse" 2>/dev/null || true
+        if is_uint "$_ms" && is_uint "$_mc" && [ "$_mc" -ge 3 ] && [ $((now_ts - _ms)) -lt 1800 ]; then
+            misight_fuse_active="true"
+            misight_fuse_rem=$((1800 - (now_ts - _ms)))
+        fi
+    fi
+
+    core_ctl_locked=""
+    for _cf in /sys/devices/system/cpu/cpu*/core_ctl/min_cpus /sys/devices/system/cpu/cpu*/core_ctl/max_cpus; do
+        [ -e "$_cf" ] || continue
+        _cmode="$(ls -ld "$_cf" 2>/dev/null | cut -c1-3)"
+        case "$_cmode" in
+            -rw) : ;;
+            -*)
+                _cshort="${_cf#/sys/devices/system/cpu/}"
+                core_ctl_locked="${core_ctl_locked}${core_ctl_locked:+,}${_cshort}"
+                ;;
+        esac
+    done
+
     printf '{'
     printf '"ok":true,'
     printf '"module":{"id":"hyper_trim","name":"HyperTrim","version":"%s","versionCode":%s,"enabled":%s,"updateJson":"%s"},' \
         "$ver" "$vcode" "$mod_enabled" "$upd_url"
-    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s},' \
-        "$c_doze_trim" "$c_doze_watch" "$c_auto_5g" "$c_smart_off" "$c_idle_mode" "$c_sim_deb" "$c_wifi_deb" "$c_perfetto" "$c_misight"
+    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"RESTRICT_TRIMMED_BG":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s,"DISABLE_WIFI_SCAN":%s,"DISABLE_BLE_SCAN":%s},' \
+        "$c_doze_trim" "$c_doze_watch" "$c_bg_restrict" "$c_auto_5g" "$c_smart_off" "$c_idle_mode" "$c_sim_deb" "$c_wifi_deb" "$c_perfetto" "$c_misight" "$c_wifi_scan_off" "$c_ble_scan_off"
     printf '"watcher":{"running":%s,"pid":%s,"rssKb":%s,"wifiWatchRunning":%s,"wifiWatchPid":%s},' \
         "$w_running" "$w_pid" "$w_rss" "$ww_running" "$ww_pid"
-    printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s},' \
-        "$wl_user_cnt" "$trimmed_cnt" "$pending_cnt" "$wl_sys_cnt"
+    printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s,"bgRestrictedCount":%s},' \
+        "$wl_user_cnt" "$trimmed_cnt" "$pending_cnt" "$wl_sys_cnt" "$bg_restrict_cnt"
     printf '"sim":{"activeSub":"%s","prefSub":"%s","mobileData":"%s","airplane":"%s","wifiConnected":%s,"gsmNetworkType":"%s","idleBoth4g":%s,"slots":%s,"smartDual":%s},' \
         "$active_sub" "$pref_sub" "$md_val" "$ap_val" "$wifi_bool" "$(json_escape "$gsm_net")" "$idle_both_4g" "$slots_json" "$smart_json"
-    printf '"telemetry":{"tracedRunning":%s,"tracedProp":"%s","misightSupported":%s,"misightRunning":%s,"misightProp":"%s"}' \
-        "$traced_run" "$traced_prop" "$misight_sup" "$misight_run" "$misight_prop"
+    printf '"telemetry":{"tracedRunning":%s,"tracedProp":"%s","misightSupported":%s,"misightRunning":%s,"misightProp":"%s","wifiScanAlways":"%s","bleScanAlways":"%s"},' \
+        "$traced_run" "$traced_prop" "$misight_sup" "$misight_run" "$misight_prop" "${wifi_scan_val:-null}" "${ble_scan_val:-null}"
+    printf '"health":{"dozeFuseActive":%s,"dozeFuseRemainSec":%s,"misightFuseActive":%s,"misightFuseRemainSec":%s,"coreCtlLocked":"%s"}' \
+        "$doze_fuse_active" "$doze_fuse_rem" "$misight_fuse_active" "$misight_fuse_rem" "$(json_escape "$core_ctl_locked")"
     printf '}\n'
 }
 
@@ -318,8 +374,12 @@ cmd_doze_list() {
     if [ -f "$SEEN_FILE" ]; then
         seen_json="$(tr -d '\r' < "$SEEN_FILE" | sort -u | emit_json_array_from_lines)"
     fi
-    printf '{"ok":true,"user":%s,"trimmed":%s,"seen":%s,"system":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
-        "$user_json" "$trim_json" "$seen_json" "$sys_json"
+    bg_json="[]"
+    if [ -f "$APPOPS_STATE" ]; then
+        bg_json="$(awk -F= '$1 != "" {print $1}' "$APPOPS_STATE" 2>/dev/null | sort -u | emit_json_array_from_lines)"
+    fi
+    printf '{"ok":true,"user":%s,"trimmed":%s,"seen":%s,"system":%s,"bgRestricted":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
+        "$user_json" "$trim_json" "$seen_json" "$sys_json" "$bg_json"
 }
 
 cmd_doze_toggle() {
@@ -348,7 +408,12 @@ cmd_doze_toggle() {
         fi
         dumpsys deviceidle whitelist "-$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] removed $pkg"
-        printf '{"ok":true,"pkg":"%s","action":"trim"}\n' "$pkg"
+        bg_now="false"
+        if [ "$(get_conf RESTRICT_TRIMMED_BG 0)" = "1" ]; then
+            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || true
+            [ -f "$APPOPS_STATE" ] && awk -F= -v p="$pkg" '$1 == p { f=1; exit } END { exit !f }' "$APPOPS_STATE" 2>/dev/null && bg_now="true"
+        fi
+        printf '{"ok":true,"pkg":"%s","action":"trim","bgRestricted":%s}\n' "$pkg" "$bg_now"
     elif [ "$act" = "restore" ]; then
         awk -v target="$pkg" '
             {
@@ -360,8 +425,9 @@ cmd_doze_toggle() {
             }
         ' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
         dumpsys deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true
+        /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] restored $pkg"
-        printf '{"ok":true,"pkg":"%s","action":"restore"}\n' "$pkg"
+        printf '{"ok":true,"pkg":"%s","action":"restore","bgRestricted":false}\n' "$pkg"
     else
         printf '{"ok":false,"error":"unknown action"}\n'
         return 1
@@ -372,7 +438,7 @@ cmd_set_config() {
     key="$1"
     val="$2"
     case "$key" in
-        DOZE_TRIM|DOZE_WATCH|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT)
+        DOZE_TRIM|DOZE_WATCH|RESTRICT_TRIMMED_BG|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT|DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
             case "$val" in
                 0|1) : ;;
                 *) printf '{"ok":false,"error":"expected 0 or 1"}\n'; return 1 ;;
@@ -404,7 +470,7 @@ cmd_set_config() {
 
     set_conf "$key" "$val"
 
-    # 精准增量同步：仅重启真正受影响的守护与子系统，不再无谓重拉 inotifyd
+    # 精准增量同步：仅重启真正受影响的守护与子系统，关闭开关时即时还原原值
     case "$key" in
         DOZE_TRIM)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
@@ -413,16 +479,27 @@ cmd_set_config() {
         DOZE_WATCH)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
             ;;
+        RESTRICT_TRIMMED_BG)
+            /system/bin/sh "$MODDIR/service.sh" --sync-bg-restrict >/dev/null 2>&1 || true
+            ;;
         AUTO_5G_FOLLOW_DATA)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-            [ "$val" = "1" ] && /system/bin/sh "$MODDIR/sim_5g_follow.sh" --now >/dev/null 2>&1 || true
+            if [ "$val" = "1" ]; then
+                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --now >/dev/null 2>&1 || true
+            else
+                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore >/dev/null 2>&1 || true
+            fi
             ;;
         IDLE_4G_MODE)
             /system/bin/sh "$MODDIR/service.sh" --sync-wifi-watcher >/dev/null 2>&1 || true
             [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && /system/bin/sh "$MODDIR/sim_5g_follow.sh" --now >/dev/null 2>&1 || true
             ;;
         DISABLE_SMART_DUAL_SIM)
-            [ "$val" = "1" ] && [ "$(get_conf AUTO_5G_FOLLOW_DATA 1)" = "1" ] && /system/bin/sh "$MODDIR/sim_5g_follow.sh" --now >/dev/null 2>&1 || true
+            if [ "$val" = "1" ]; then
+                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --apply-smart manual >/dev/null 2>&1 || true
+            else
+                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore-smart >/dev/null 2>&1 || true
+            fi
             ;;
         SIM_DEBOUNCE_SEC|WIFI_4G_DEBOUNCE_SEC)
             # 纯参数调整，下次事件自动读取，无需重启守护或调用 modem
@@ -434,6 +511,9 @@ cmd_set_config() {
         STOP_MISIGHT)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
             /system/bin/sh "$MODDIR/telemetry.sh" --now >/dev/null 2>&1 || true
+            ;;
+        DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
+            /system/bin/sh "$MODDIR/telemetry.sh" --apply-scan manual >/dev/null 2>&1 || true
             ;;
     esac
 
@@ -475,10 +555,18 @@ case "$1" in
         cmd_status
         ;;
     restore-sim)
+        set_conf AUTO_5G_FOLLOW_DATA 0
+        set_conf DISABLE_SMART_DUAL_SIM 0
+        /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
         /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore >/dev/null 2>&1 || true
         cmd_status
         ;;
     restore-telemetry)
+        set_conf STOP_PERFETTO 0
+        set_conf STOP_MISIGHT 0
+        set_conf DISABLE_WIFI_SCAN 0
+        set_conf DISABLE_BLE_SCAN 0
+        /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
         /system/bin/sh "$MODDIR/telemetry.sh" --restore >/dev/null 2>&1 || true
         cmd_status
         ;;

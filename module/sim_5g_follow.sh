@@ -197,6 +197,12 @@ EOF
         return 0
     fi
 
+    # 通话中跳过自动切网，防止 VoNR/VoLTE 期间修改基带掩码引发掉话或断音
+    if [ "$reason" != "manual" ] && [ "$reason" != "manual:retry" ] && is_in_call; then
+        log_msg "[$reason] active call detected, deferring modem mask change"
+        return 0
+    fi
+
     active_sub="$(get_active_data_sub)"
     if [ -z "$active_sub" ] || [ "$active_sub" = "-1" ] || [ "$active_sub" = "null" ]; then
         return 1
@@ -240,10 +246,12 @@ EOF
         target="$(set_nr "$orig" "$want_nr")"
         if [ "$cur_mask" != "$target" ]; then
             bin="$(dec_to_bin "$target")"
-            if cmd phone set-allowed-network-types-for-users -s "$slot" "$bin" >/dev/null 2>&1; then
+            _err="$(cmd phone set-allowed-network-types-for-users -s "$slot" "$bin" 2>&1)"
+            if [ $? -eq 0 ]; then
                 log_msg "[$reason] slot=$slot sub=$sid ($name) $role mask $cur_mask -> $target (bin=$bin)"
             else
-                log_msg "[$reason] FAILED slot=$slot sub=$sid ($name) $role target=$target"
+                _err_one="$(printf '%s' "$_err" | tr '\r\n' ' ' | cut -c1-160)"
+                log_msg "[$reason] FAILED slot=$slot sub=$sid ($name) $role target=$target err=${_err_one:-unknown}"
                 failed=1
             fi
         fi
@@ -319,12 +327,14 @@ $now_raw
 EOF
 
         # 不对称防抖：退飞行模式多等 2s；连上 Wi-Fi 准备降 4G 等 wifi_deb(默认10s)防闪断；其余快切 deb(默认3s)
+        waited_wifi=0
         if [ "$prev_ap" = "1" ] && [ "$now_ap" = "0" ]; then
             sleep "$((deb + 2))"
             apply_sync "airplane_off" 1 || true
             continue
         elif [ "$idle_mode" = "wifi_and_nodata" ] && [ "$prev_wifi" != "1" ] && [ "$now_wifi" = "1" ] && [ "$now_md" != "0" ]; then
             sleep "$wifi_deb"
+            waited_wifi=1
         else
             sleep "$deb"
         fi
@@ -333,6 +343,17 @@ EOF
         IFS=':' read -r latest_sub latest_ap latest_md latest_wifi <<EOF
 $latest
 EOF
+        # 补齐 Wi-Fi 连通性验证竞态：初始事件时 Wi-Fi 尚未完成验证(now_wifi=0)，deb 后才变 1 时补足剩余 wifi_deb
+        if [ "$waited_wifi" -eq 0 ] && [ "$idle_mode" = "wifi_and_nodata" ] && [ "$prev_wifi" != "1" ] && [ "$latest_wifi" = "1" ] && [ "$latest_md" != "0" ]; then
+            rem=$((wifi_deb - deb))
+            if [ "$rem" -gt 0 ]; then
+                sleep "$rem"
+                latest="$(get_raw_state)"
+                IFS=':' read -r latest_sub latest_ap latest_md latest_wifi <<EOF
+$latest
+EOF
+            fi
+        fi
         if [ "$latest" != "$prev" ]; then
             if [ "$latest_ap" = "1" ]; then
                 echo "$latest" > "$LAST_STATE"
@@ -403,11 +424,23 @@ case "$1" in
     --restore)
         run_with_lock --_restore
         ;;
+    --apply-smart)
+        run_with_lock --_apply-smart "${2:-manual}"
+        ;;
+    --restore-smart)
+        run_with_lock --_restore-smart
+        ;;
     --_apply)
         apply_sync "${2:-run}" 1
         ;;
+    --_apply-smart)
+        apply_smart_dual_sim "${2:-manual}"
+        ;;
     --_restore)
         restore_all
+        ;;
+    --_restore-smart)
+        restore_smart_dual_sim
         ;;
     --worker)
         run_worker

@@ -20,7 +20,7 @@
     <header class="topbar">
       <div class="topbar-title-group">
         <h1 class="brand-title">HyperTrim</h1>
-        <span class="version-pill mono" id="header-version">v2.0.0</span>
+        <span class="version-pill mono" id="header-version">v2.1.0</span>
         <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
       </div>
       <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
@@ -35,11 +35,13 @@
     <main class="main-scroll" id="main-scroll">
       <!-- Tab 1: 概览 -->
       <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div class="alert-banner" id="ov-health-alert" role="alert" hidden></div>
+
         <article class="rf-panel" aria-label="射频与双卡状态">
           <div class="rf-panel-head">
             <div class="rf-head-left">
               <span class="pulse-dot" id="ov-rf-dot" aria-hidden="true"></span>
-              <span class="rf-panel-title">双卡射频仪</span>
+              <span class="rf-panel-title" id="ov-rf-title">双卡射频仪</span>
             </div>
             <span class="rf-net-readout mono" id="ov-gsm-net">--</span>
           </div>
@@ -218,6 +220,14 @@
 
             <label class="setting-row">
               <div class="row-copy">
+                <div class="row-label">精简应用联动限制后台</div>
+                <div class="row-sub">对 Doze 页已勾选应用同步施加 AppOps 后台限制（无障碍/输入法勿勾选），关闭或卸载无损还原</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="RESTRICT_TRIMMED_BG">
+            </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
                 <div class="row-label">关闭 Perfetto 追踪</div>
                 <div class="row-sub">即时停用 traced / traced_probes，卸载还原</div>
               </div>
@@ -231,6 +241,26 @@
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="STOP_MISIGHT" id="toggle-misight">
             </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">关闭 Wi-Fi 后台静默扫描</div>
+                <div class="row-sub" id="sub-wifi-scan">关闭 wifi_scan_always_enabled 减少待机扫描唤醒，关闭或卸载还原</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="DISABLE_WIFI_SCAN">
+            </label>
+
+            <label class="setting-row">
+              <div class="row-copy">
+                <div class="row-label">关闭蓝牙后台静默扫描</div>
+                <div class="row-sub" id="sub-ble-scan">关闭 ble_scan_always_enabled；使用小米妙享/蓝牙近场解锁请保持关闭</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="DISABLE_BLE_SCAN">
+            </label>
+
+            <div class="setting-col">
+              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-telemetry">恢复采集与扫描原值</button>
+            </div>
           </div>
         </div>
       </section>
@@ -272,7 +302,7 @@
             <div class="metric-row">
               <div class="row-copy">
                 <div class="row-label">当前版本</div>
-                <div class="row-sub mono" id="about-version">v2.0.0 (200)</div>
+                <div class="row-sub mono" id="about-version">v2.1.0 (210)</div>
               </div>
               <span class="status-badge" id="about-update-badge">未检查</span>
             </div>
