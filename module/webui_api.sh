@@ -4,6 +4,7 @@ MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 ensure_dirs
+BG_LIST="$STATEDIR/bg_restrict.list"
 APPOPS_STATE="$STATEDIR/appops_bg.state"
 NR_BIT=524288
 SMART_KEYS="smart_dual_sim dual_mobile_data application_dual_mobile_data vice_slot_volte_data_enabled"
@@ -52,10 +53,22 @@ list_trimmed_pkgs() {
     ' "$CONF" | sort
 }
 
+list_bg_pkgs() {
+    [ -f "$BG_LIST" ] || return 0
+    awk '
+        {
+            sub(/#.*/, "")
+            gsub(/[ \t\r\n]/, "")
+            if ($0 == "") next
+            if (!seen[$0]++) print $0
+        }
+    ' "$BG_LIST" | sort
+}
+
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.1.0"
-    vcode="210"
+    ver="v2.2.0"
+    vcode="220"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -71,7 +84,7 @@ load_fast_meta_and_conf() {
 
     c_doze_trim=1
     c_doze_watch=1
-    c_bg_restrict=0
+    c_bg_restrict=1
     c_auto_5g=1
     c_smart_off=1
     c_idle_mode="off"
@@ -97,7 +110,7 @@ load_fast_meta_and_conf() {
                     gsub(/[^a-zA-Z0-9_]/, "", v)
                     if (k=="DOZE_TRIM") c["DOZE_TRIM"]=v
                     else if (k=="DOZE_WATCH") c["DOZE_WATCH"]=v
-                    else if (k=="RESTRICT_TRIMMED_BG") c["RESTRICT_TRIMMED_BG"]=v
+                    else if (k=="BG_RESTRICT") c["BG_RESTRICT"]=v
                     else if (k=="AUTO_5G_FOLLOW_DATA") c["AUTO_5G_FOLLOW_DATA"]=v
                     else if (k=="DISABLE_SMART_DUAL_SIM") c["DISABLE_SMART_DUAL_SIM"]=v
                     else if (k=="IDLE_4G_MODE") c["IDLE_4G_MODE"]=v
@@ -114,7 +127,7 @@ load_fast_meta_and_conf() {
             END {
                 if ("DOZE_TRIM" in c) print "c_doze_trim=" c["DOZE_TRIM"]
                 if ("DOZE_WATCH" in c) print "c_doze_watch=" c["DOZE_WATCH"]
-                if ("RESTRICT_TRIMMED_BG" in c) print "c_bg_restrict=" c["RESTRICT_TRIMMED_BG"]
+                if ("BG_RESTRICT" in c) print "c_bg_restrict=" c["BG_RESTRICT"]
                 if ("AUTO_5G_FOLLOW_DATA" in c) print "c_auto_5g=" c["AUTO_5G_FOLLOW_DATA"]
                 if ("DISABLE_SMART_DUAL_SIM" in c) print "c_smart_off=" c["DISABLE_SMART_DUAL_SIM"]
                 if ("IDLE_4G_MODE" in c) print "c_idle_mode=" c["IDLE_4G_MODE"]
@@ -304,6 +317,11 @@ cmd_status() {
     wifi_scan_val="$(cmd settings get global wifi_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
     ble_scan_val="$(cmd settings get global ble_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
 
+    bg_list_cnt=0
+    if [ -f "$BG_LIST" ]; then
+        bg_list_cnt="$(list_bg_pkgs | wc -l | tr -d ' \t\r\n')"
+        is_uint "$bg_list_cnt" || bg_list_cnt=0
+    fi
     bg_restrict_cnt=0
     if [ -f "$APPOPS_STATE" ]; then
         bg_restrict_cnt="$(grep -c '=' "$APPOPS_STATE" 2>/dev/null || true)"
@@ -349,12 +367,14 @@ cmd_status() {
     printf '"ok":true,'
     printf '"module":{"id":"hyper_trim","name":"HyperTrim","version":"%s","versionCode":%s,"enabled":%s,"updateJson":"%s"},' \
         "$ver" "$vcode" "$mod_enabled" "$upd_url"
-    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"RESTRICT_TRIMMED_BG":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s,"DISABLE_WIFI_SCAN":%s,"DISABLE_BLE_SCAN":%s},' \
+    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"BG_RESTRICT":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s,"DISABLE_WIFI_SCAN":%s,"DISABLE_BLE_SCAN":%s},' \
         "$c_doze_trim" "$c_doze_watch" "$c_bg_restrict" "$c_auto_5g" "$c_smart_off" "$c_idle_mode" "$c_sim_deb" "$c_wifi_deb" "$c_perfetto" "$c_misight" "$c_wifi_scan_off" "$c_ble_scan_off"
     printf '"watcher":{"running":%s,"pid":%s,"rssKb":%s,"wifiWatchRunning":%s,"wifiWatchPid":%s},' \
         "$w_running" "$w_pid" "$w_rss" "$ww_running" "$ww_pid"
-    printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s,"bgRestrictedCount":%s},' \
-        "$wl_user_cnt" "$trimmed_cnt" "$pending_cnt" "$wl_sys_cnt" "$bg_restrict_cnt"
+    printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s},' \
+        "$wl_user_cnt" "$trimmed_cnt" "$pending_cnt" "$wl_sys_cnt"
+    printf '"bg":{"enabled":%s,"listCount":%s,"activeCount":%s},' \
+        "$([ "$c_bg_restrict" = "1" ] && echo true || echo false)" "$bg_list_cnt" "$bg_restrict_cnt"
     printf '"sim":{"activeSub":"%s","prefSub":"%s","mobileData":"%s","airplane":"%s","wifiConnected":%s,"gsmNetworkType":"%s","idleBoth4g":%s,"slots":%s,"smartDual":%s},' \
         "$active_sub" "$pref_sub" "$md_val" "$ap_val" "$wifi_bool" "$(json_escape "$gsm_net")" "$idle_both_4g" "$slots_json" "$smart_json"
     printf '"telemetry":{"tracedRunning":%s,"tracedProp":"%s","misightSupported":%s,"misightRunning":%s,"misightProp":"%s","wifiScanAlways":"%s","bleScanAlways":"%s"},' \
@@ -374,12 +394,8 @@ cmd_doze_list() {
     if [ -f "$SEEN_FILE" ]; then
         seen_json="$(tr -d '\r' < "$SEEN_FILE" | sort -u | emit_json_array_from_lines)"
     fi
-    bg_json="[]"
-    if [ -f "$APPOPS_STATE" ]; then
-        bg_json="$(awk -F= '$1 != "" {print $1}' "$APPOPS_STATE" 2>/dev/null | sort -u | emit_json_array_from_lines)"
-    fi
-    printf '{"ok":true,"user":%s,"trimmed":%s,"seen":%s,"system":%s,"bgRestricted":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
-        "$user_json" "$trim_json" "$seen_json" "$sys_json" "$bg_json"
+    printf '{"ok":true,"user":%s,"trimmed":%s,"seen":%s,"system":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
+        "$user_json" "$trim_json" "$seen_json" "$sys_json"
 }
 
 cmd_doze_toggle() {
@@ -408,12 +424,7 @@ cmd_doze_toggle() {
         fi
         dumpsys deviceidle whitelist "-$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] removed $pkg"
-        bg_now="false"
-        if [ "$(get_conf RESTRICT_TRIMMED_BG 0)" = "1" ]; then
-            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || true
-            [ -f "$APPOPS_STATE" ] && awk -F= -v p="$pkg" '$1 == p { f=1; exit } END { exit !f }' "$APPOPS_STATE" 2>/dev/null && bg_now="true"
-        fi
-        printf '{"ok":true,"pkg":"%s","action":"trim","bgRestricted":%s}\n' "$pkg" "$bg_now"
+        printf '{"ok":true,"pkg":"%s","action":"trim"}\n' "$pkg"
     elif [ "$act" = "restore" ]; then
         awk -v target="$pkg" '
             {
@@ -425,9 +436,87 @@ cmd_doze_toggle() {
             }
         ' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
         dumpsys deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true
-        /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] restored $pkg"
-        printf '{"ok":true,"pkg":"%s","action":"restore","bgRestricted":false}\n' "$pkg"
+        printf '{"ok":true,"pkg":"%s","action":"restore"}\n' "$pkg"
+    else
+        printf '{"ok":false,"error":"unknown action"}\n'
+        return 1
+    fi
+}
+
+cmd_bg_list() {
+    all_installed="$(pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\r')"
+    third_party="$(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\r' | sort -u)"
+    bg_managed="$(list_bg_pkgs)"
+    sys_ignored="$(appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$/d' | sort -u)"
+
+    # 候选应用：全部已安装第三方应用 + 已安装的 Doze 可管应用 + 已勾选的后台限制清单
+    seen_installed=""
+    if [ -f "$SEEN_FILE" ]; then
+        seen_installed="$(printf '%s\n' "$all_installed" | awk '
+            NR==FNR { inst[$0]=1; next }
+            { gsub(/\r/, ""); if ($0 != "" && ($0 in inst)) print $0 }
+        ' - "$SEEN_FILE" 2>/dev/null)"
+    fi
+
+    apps_json="$({
+        printf '%s\n' "$third_party"
+        printf '%s\n' "$seen_installed"
+        printf '%s\n' "$bg_managed"
+    } | sed '/^[[:space:]]*$/d' | sort -u | emit_json_array_from_lines)"
+    third_json="$(printf '%s\n' "$third_party" | sed '/^[[:space:]]*$/d' | emit_json_array_from_lines)"
+    restricted_json="$(printf '%s\n' "$bg_managed" | sed '/^[[:space:]]*$/d' | emit_json_array_from_lines)"
+    ignored_json="$(printf '%s\n' "$sys_ignored" | sed '/^[[:space:]]*$/d' | emit_json_array_from_lines)"
+
+    printf '{"ok":true,"apps":%s,"thirdParty":%s,"restricted":%s,"activeIgnored":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
+        "$apps_json" "$third_json" "$restricted_json" "$ignored_json"
+}
+
+cmd_bg_toggle() {
+    pkg="$1"
+    act="$2"
+    case "$pkg" in
+        ''|*[!a-zA-Z0-9._-]*)
+            printf '{"ok":false,"error":"invalid package name"}\n'
+            return 1
+            ;;
+        *.*) : ;;
+        *)
+            printf '{"ok":false,"error":"invalid package name"}\n'
+            return 1
+            ;;
+    esac
+    if is_protected_pkg "$pkg"; then
+        printf '{"ok":false,"error":"protected package cannot be modified"}\n'
+        return 1
+    fi
+
+    ensure_dirs
+    if [ "$act" = "restrict" ]; then
+        if ! list_bg_pkgs | grep -Fqx "$pkg"; then
+            printf '%s\n' "$pkg" >> "$BG_LIST"
+        fi
+        applied="false"
+        if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
+            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || true
+            [ -f "$APPOPS_STATE" ] && awk -F= -v p="$pkg" '$1 == p { f=1; exit } END { exit !f }' "$APPOPS_STATE" 2>/dev/null && applied="true"
+        fi
+        printf '{"ok":true,"pkg":"%s","action":"restrict","applied":%s}\n' "$pkg" "$applied"
+    elif [ "$act" = "restore" ]; then
+        if [ -f "$BG_LIST" ]; then
+            awk -v target="$pkg" '
+                {
+                    raw=$0
+                    sub(/#.*/, "", raw)
+                    gsub(/[ \t\r\n]/, "", raw)
+                    if (raw == target) next
+                    print $0
+                }
+            ' "$BG_LIST" > "$BG_LIST.tmp" && mv -f "$BG_LIST.tmp" "$BG_LIST"
+            [ -s "$BG_LIST" ] || rm -f "$BG_LIST"
+        fi
+        /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1 || true
+        printf '{"ok":true,"pkg":"%s","action":"restore","applied":false}\n' "$pkg"
     else
         printf '{"ok":false,"error":"unknown action"}\n'
         return 1
@@ -438,7 +527,7 @@ cmd_set_config() {
     key="$1"
     val="$2"
     case "$key" in
-        DOZE_TRIM|DOZE_WATCH|RESTRICT_TRIMMED_BG|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT|DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
+        DOZE_TRIM|DOZE_WATCH|BG_RESTRICT|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT|DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
             case "$val" in
                 0|1) : ;;
                 *) printf '{"ok":false,"error":"expected 0 or 1"}\n'; return 1 ;;
@@ -479,7 +568,7 @@ cmd_set_config() {
         DOZE_WATCH)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
             ;;
-        RESTRICT_TRIMMED_BG)
+        BG_RESTRICT)
             /system/bin/sh "$MODDIR/service.sh" --sync-bg-restrict >/dev/null 2>&1 || true
             ;;
         AUTO_5G_FOLLOW_DATA)
@@ -549,6 +638,8 @@ case "$1" in
     status) cmd_status ;;
     doze-list) cmd_doze_list ;;
     doze-toggle) cmd_doze_toggle "$2" "$3" ;;
+    bg-list) cmd_bg_list ;;
+    bg-toggle) cmd_bg_toggle "$2" "$3" ;;
     set-config) cmd_set_config "$2" "$3" ;;
     sync-now)
         /system/bin/sh "$MODDIR/service.sh" --now >/dev/null 2>&1 || true

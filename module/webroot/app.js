@@ -35,10 +35,14 @@
 
   const state = {
     tab: 'overview',
+    appSubtab: 'doze',
     status: null,
     doze: null,
+    bg: null,
     dozeFilter: 'all',
     dozeSearch: '',
+    bgFilter: 'all',
+    bgSearch: '',
     appLabels: new Map(),
     logKind: 'run',
     theme: document.documentElement.dataset.theme || 'system',
@@ -71,7 +75,7 @@
     config: {
       DOZE_TRIM: 1,
       DOZE_WATCH: 1,
-      RESTRICT_TRIMMED_BG: 0,
+      BG_RESTRICT: 1,
       AUTO_5G_FOLLOW_DATA: 1,
       DISABLE_SMART_DUAL_SIM: 1,
       IDLE_4G_MODE: 'off',
@@ -89,7 +93,18 @@
       'com.miui.greenguard',
       'com.eg.android.AlipayGphone',
     ]),
-    bgRestricted: new Set(),
+    bgRestricted: new Set(['com.taobao.taobao', 'com.jingdong.app.mall']),
+    thirdParty: [
+      'com.taobao.taobao',
+      'com.eg.android.AlipayGphone',
+      'com.jingdong.app.mall',
+      'com.xunmeng.pinduoduo',
+      'com.tencent.mm',
+      'com.tencent.mobileqq',
+      'com.dsharnessmobile.shell',
+      'com.omarea.vtools',
+      'li.songe.gkd',
+    ],
     user: new Set([
       'com.tencent.mm',
       'com.tencent.mobileqq',
@@ -114,6 +129,8 @@
     'com.xiaomi.gamecenter.sdk.service': '游戏服务',
     'com.miui.greenguard': '家人守护',
     'com.eg.android.AlipayGphone': '支付宝',
+    'com.jingdong.app.mall': '京东',
+    'com.xunmeng.pinduoduo': '拼多多',
     'com.tencent.mm': '微信',
     'com.tencent.mobileqq': 'QQ',
     'com.dsharnessmobile.shell': 'DeepCode',
@@ -132,8 +149,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.1.0',
-        versionCode: 210,
+        version: 'v2.2.0',
+        versionCode: 220,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -150,7 +167,11 @@
         trimmedCount: mockStore.trimmed.size,
         pendingCount: 0,
         systemCount: mockStore.system.length,
-        bgRestrictedCount: mockStore.bgRestricted.size,
+      },
+      bg: {
+        enabled: mockStore.config.BG_RESTRICT === 1,
+        listCount: mockStore.bgRestricted.size,
+        activeCount: mockStore.config.BG_RESTRICT === 1 ? mockStore.bgRestricted.size : 0,
       },
       sim: {
         activeSub: '1',
@@ -207,12 +228,6 @@
     }
     if (cmd === 'set-config') {
       mockStore.config[a1] = a1 === 'IDLE_4G_MODE' ? a2 : Number(a2);
-      if (a1 === 'RESTRICT_TRIMMED_BG') {
-        mockStore.bgRestricted.clear();
-        if (Number(a2) === 1) {
-          for (const p of mockStore.trimmed) mockStore.bgRestricted.add(p);
-        }
-      }
       return mockStatus();
     }
     if (cmd === 'doze-list') {
@@ -223,25 +238,38 @@
         trimmed: Array.from(mockStore.trimmed).sort(),
         seen,
         system: mockStore.system,
-        bgRestricted: Array.from(mockStore.bgRestricted).sort(),
         protected: ['com.dsharnessmobile.shell'],
       };
     }
     if (cmd === 'doze-toggle') {
-      let bgRestricted = false;
       if (a2 === 'trim') {
         mockStore.trimmed.add(a1);
         mockStore.user.delete(a1);
-        if (mockStore.config.RESTRICT_TRIMMED_BG === 1) {
-          mockStore.bgRestricted.add(a1);
-          bgRestricted = true;
-        }
       } else {
         mockStore.trimmed.delete(a1);
         mockStore.user.add(a1);
-        mockStore.bgRestricted.delete(a1);
       }
-      return { ok: true, pkg: a1, action: a2, bgRestricted };
+      return { ok: true, pkg: a1, action: a2 };
+    }
+    if (cmd === 'bg-list') {
+      const apps = Array.from(new Set([...mockStore.thirdParty, ...mockStore.user, ...mockStore.trimmed, ...mockStore.bgRestricted])).sort();
+      const restricted = Array.from(mockStore.bgRestricted).sort();
+      return {
+        ok: true,
+        apps,
+        thirdParty: [...mockStore.thirdParty].sort(),
+        restricted,
+        activeIgnored: mockStore.config.BG_RESTRICT === 1 ? restricted : [],
+        protected: ['com.dsharnessmobile.shell'],
+      };
+    }
+    if (cmd === 'bg-toggle') {
+      if (a2 === 'restrict') {
+        mockStore.bgRestricted.add(a1);
+        return { ok: true, pkg: a1, action: 'restrict', applied: mockStore.config.BG_RESTRICT === 1 };
+      }
+      mockStore.bgRestricted.delete(a1);
+      return { ok: true, pkg: a1, action: 'restore', applied: false };
     }
     if (cmd === 'logs') return { ok: true, name: a1, content: mockStore.logs[a1] || '' };
     if (cmd === 'clear-logs') {
@@ -370,7 +398,7 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.1.0';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.2.0';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
@@ -479,9 +507,7 @@
 
     const dBadge = document.getElementById('ov-doze-badge');
     const dSub = document.getElementById('ov-doze-sub');
-    const bgCnt = Number(st.doze.bgRestrictedCount || 0);
-    const bgSuffix = bgCnt > 0 ? ` · 后台限 ${bgCnt}` : '';
-    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · user 白名单 ${st.doze.userCount} 项${bgSuffix}`;
+    dSub.textContent = `已精简 ${st.doze.trimmedCount} 项 · user 白名单 ${st.doze.userCount} 项`;
     if (health.dozeFuseActive) {
       dBadge.textContent = '熔断冷却';
       dBadge.className = 'status-badge is-warn';
@@ -491,6 +517,25 @@
     } else {
       dBadge.textContent = '洁净';
       dBadge.className = 'status-badge is-ok';
+    }
+
+    const bgInfo = st.bg || { enabled: Number(st.config?.BG_RESTRICT) === 1, listCount: 0, activeCount: 0 };
+    const bgBadge = document.getElementById('ov-bg-badge');
+    const bgSub = document.getElementById('ov-bg-sub');
+    if (!bgInfo.enabled) {
+      bgSub.textContent = bgInfo.listCount > 0
+        ? `总开关已关（已保留 ${bgInfo.listCount} 项勾选）`
+        : '总开关已关闭（AppOps 独立管控）';
+      bgBadge.textContent = '已关闭';
+      bgBadge.className = 'status-badge';
+    } else if (bgInfo.listCount > 0) {
+      bgSub.textContent = `已限制 ${bgInfo.activeCount}/${bgInfo.listCount} 项 · AppOps 独立管控`;
+      bgBadge.textContent = `${bgInfo.activeCount} 项生效`;
+      bgBadge.className = 'status-badge is-ok mono';
+    } else {
+      bgSub.textContent = '尚未勾选应用 · 可在「应用 → 后台限制」配置';
+      bgBadge.textContent = '未配置';
+      bgBadge.className = 'status-badge';
     }
 
     const tBadge = document.getElementById('ov-tele-badge');
@@ -589,7 +634,6 @@
 
     const userSet = new Set(dz.user || []);
     const trimSet = new Set(dz.trimmed || []);
-    const bgSet = new Set(dz.bgRestricted || []);
     const protSet = new Set(dz.protected || []);
     const allPkgs = Array.from(new Set([...(dz.user || []), ...(dz.trimmed || []), ...(dz.seen || [])]));
 
@@ -678,12 +722,6 @@
           t.textContent = '建议保留';
           titleLine.appendChild(t);
         }
-        if (bgSet.has(pkg)) {
-          const t = document.createElement('span');
-          t.className = 'tag tag-bg';
-          t.textContent = '后台受限';
-          titleLine.appendChild(t);
-        }
 
         const pkgSpan = document.createElement('div');
         pkgSpan.className = 'app-pkg mono';
@@ -710,27 +748,22 @@
             row.classList.add('is-busy');
             toggle.disabled = true;
             try {
-              const res = await apiCall(['doze-toggle', pkg, wantTrim ? 'trim' : 'restore']);
+              await apiCall(['doze-toggle', pkg, wantTrim ? 'trim' : 'restore']);
               // Local state update avoids 2 extra ksu.exec round-trips per tap
               const uSet = new Set(state.doze.user || []);
               const tSet = new Set(state.doze.trimmed || []);
-              const bSet = new Set(state.doze.bgRestricted || []);
               if (wantTrim) {
                 tSet.add(pkg);
                 uSet.delete(pkg);
-                if (res.bgRestricted) bSet.add(pkg);
               } else {
                 tSet.delete(pkg);
                 uSet.add(pkg);
-                bSet.delete(pkg);
               }
               state.doze.user = Array.from(uSet).sort();
               state.doze.trimmed = Array.from(tSet).sort();
-              state.doze.bgRestricted = Array.from(bSet).sort();
               if (state.status?.doze) {
                 state.status.doze.userCount = state.doze.user.length;
                 state.status.doze.trimmedCount = state.doze.trimmed.length;
-                state.status.doze.bgRestrictedCount = state.doze.bgRestricted.length;
                 state.status.doze.pendingCount = state.doze.trimmed.filter((p) => uSet.has(p)).length;
               }
               renderDoze();
@@ -759,6 +792,175 @@
       div.textContent = sp;
       sysEl.appendChild(div);
     }
+  }
+
+  function renderBg() {
+    const bg = state.bg;
+    if (!bg) return;
+
+    const bgEnabled = Number(state.status?.config?.BG_RESTRICT ?? 1) === 1;
+    const offNote = document.getElementById('bg-off-note');
+    if (offNote) offNote.hidden = bgEnabled;
+
+    const restSet = new Set(bg.restricted || []);
+    const thirdSet = new Set(bg.thirdParty || []);
+    const ignoredSet = new Set(bg.activeIgnored || []);
+    const protSet = new Set(bg.protected || []);
+    const allApps = Array.from(new Set(bg.apps || []));
+
+    resolveAppLabels(allApps);
+
+    allApps.sort((a, b) => {
+      const pa = protSet.has(a) ? 3 : (restSet.has(a) ? 0 : (SUGGEST_TRIM.has(a) ? 1 : 2));
+      const pb = protSet.has(b) ? 3 : (restSet.has(b) ? 0 : (SUGGEST_TRIM.has(b) ? 1 : 2));
+      if (pa !== pb) return pa - pb;
+      const la = state.appLabels.get(a) || a;
+      const lb = state.appLabels.get(b) || b;
+      return la.localeCompare(lb, 'zh-Hans-CN');
+    });
+
+    document.getElementById('bg-cnt-all').textContent = String(allApps.length);
+    document.getElementById('bg-cnt-restricted').textContent = String(allApps.filter((p) => restSet.has(p)).length);
+    document.getElementById('bg-cnt-third').textContent = String(allApps.filter((p) => thirdSet.has(p)).length);
+
+    const q = state.bgSearch.trim().toLowerCase();
+    const filtered = allApps.filter((pkg) => {
+      if (state.bgFilter === 'restricted' && !restSet.has(pkg)) return false;
+      if (state.bgFilter === 'third' && !thirdSet.has(pkg)) return false;
+      if (q) {
+        const label = (state.appLabels.get(pkg) || '').toLowerCase();
+        return pkg.toLowerCase().includes(q) || label.includes(q);
+      }
+      return true;
+    });
+
+    const listEl = document.getElementById('bg-app-list');
+    listEl.textContent = '';
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-inline';
+      empty.textContent = q ? '没有匹配的应用' : '当前筛选下无应用';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const pkg of filtered) {
+      const label = state.appLabels.get(pkg) || formatFallbackName(pkg);
+      const isRest = restSet.has(pkg);
+      const isProt = protSet.has(pkg);
+      const isExtIgnored = !isRest && ignoredSet.has(pkg);
+
+      const row = document.createElement('div');
+      row.className = 'app-row';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'app-avatar';
+      const fallbackChar = label.slice(0, 1).toUpperCase();
+      if (HAS_KSU) {
+        const img = document.createElement('img');
+        img.src = `ksu://icon/${pkg}`;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.onerror = () => { avatar.textContent = fallbackChar; };
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = fallbackChar;
+      }
+
+      const copy = document.createElement('div');
+      copy.className = 'row-copy';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'app-title-line';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'app-name';
+      nameSpan.textContent = label;
+      titleLine.appendChild(nameSpan);
+
+      if (isProt) {
+        const t = document.createElement('span');
+        t.className = 'tag tag-lock';
+        t.textContent = 'sshd 强依赖';
+        titleLine.appendChild(t);
+      } else if (SUGGEST_TRIM.has(pkg)) {
+        const t = document.createElement('span');
+        t.className = 'tag tag-suggest';
+        t.textContent = '建议限制';
+        titleLine.appendChild(t);
+      } else if (SUGGEST_KEEP.has(pkg)) {
+        const t = document.createElement('span');
+        t.className = 'tag tag-keep';
+        t.textContent = '建议保留';
+        titleLine.appendChild(t);
+      }
+      if (isExtIgnored) {
+        const t = document.createElement('span');
+        t.className = 'tag tag-bg';
+        t.textContent = '外部已限';
+        titleLine.appendChild(t);
+      }
+
+      const pkgSpan = document.createElement('div');
+      pkgSpan.className = 'app-pkg mono';
+      pkgSpan.textContent = pkg;
+
+      copy.append(titleLine, pkgSpan);
+      row.append(avatar, copy);
+
+      if (isProt) {
+        const lockEl = document.createElement('span');
+        lockEl.className = 'lock-mark';
+        lockEl.textContent = '已保护';
+        row.appendChild(lockEl);
+      } else {
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.setAttribute('switch', '');
+        toggle.setAttribute('role', 'switch');
+        toggle.className = 'toggle';
+        toggle.checked = isRest;
+        toggle.setAttribute('aria-label', `${isRest ? '恢复' : '限制'} ${label} 后台运行`);
+        toggle.addEventListener('change', async () => {
+          const wantRest = toggle.checked;
+          row.classList.add('is-busy');
+          toggle.disabled = true;
+          try {
+            const res = await apiCall(['bg-toggle', pkg, wantRest ? 'restrict' : 'restore']);
+            const rSet = new Set(state.bg.restricted || []);
+            const iSet = new Set(state.bg.activeIgnored || []);
+            if (wantRest) {
+              rSet.add(pkg);
+              if (res.applied) iSet.add(pkg);
+            } else {
+              rSet.delete(pkg);
+              iSet.delete(pkg);
+            }
+            state.bg.restricted = Array.from(rSet).sort();
+            state.bg.activeIgnored = Array.from(iSet).sort();
+            if (state.status?.bg) {
+              state.status.bg.listCount = state.bg.restricted.length;
+              state.status.bg.activeCount = state.status.bg.enabled ? state.bg.restricted.length : 0;
+            }
+            renderBg();
+            renderOverview();
+            showToast(wantRest ? `已限制「${label}」后台运行` : `已恢复「${label}」后台权限`);
+          } catch (err) {
+            toggle.checked = !wantRest;
+            showToast(`操作失败：${err.message}`);
+          } finally {
+            row.classList.remove('is-busy');
+            toggle.disabled = false;
+          }
+        });
+        row.appendChild(toggle);
+      }
+
+      frag.appendChild(row);
+    }
+    listEl.appendChild(frag);
   }
 
   function renderLogLines(text) {
@@ -807,6 +1009,11 @@
     renderDoze();
   }
 
+  async function loadBg() {
+    state.bg = await apiCall(['bg-list']);
+    renderBg();
+  }
+
   async function loadLogs() {
     try {
       const res = await apiCall(['logs', state.logKind]);
@@ -819,7 +1026,8 @@
   async function refreshAll() {
     try {
       await loadStatus();
-      if (state.tab === 'doze' || state.doze) await loadDoze();
+      if ((state.tab === 'doze' && state.appSubtab === 'doze') || state.doze) await loadDoze();
+      if ((state.tab === 'doze' && state.appSubtab === 'bg') || state.bg) await loadBg();
       if (state.tab === 'logs') await loadLogs();
     } catch (err) {
       showToast(`刷新失败：${err.message}`);
@@ -827,6 +1035,24 @@
   }
 
   // --- Navigation ---
+  function switchAppSubtab(sub) {
+    state.appSubtab = sub === 'bg' ? 'bg' : 'doze';
+    for (const btn of document.querySelectorAll('#seg-app-mode .seg-btn')) {
+      const active = btn.dataset.subtab === state.appSubtab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    document.getElementById('subpanel-doze').hidden = state.appSubtab !== 'doze';
+    document.getElementById('subpanel-bg').hidden = state.appSubtab !== 'bg';
+    document.getElementById('main-scroll').scrollTop = 0;
+
+    if (state.appSubtab === 'doze' && !state.doze) loadDoze();
+    if (state.appSubtab === 'bg') {
+      if (!state.bg) loadBg();
+      else renderBg();
+    }
+  }
+
   function switchTab(tab) {
     state.tab = tab;
     for (const btn of document.querySelectorAll('.nav-item')) {
@@ -839,7 +1065,10 @@
     }
     document.getElementById('main-scroll').scrollTop = 0;
 
-    if (tab === 'doze' && !state.doze) loadDoze();
+    if (tab === 'doze') {
+      if (state.appSubtab === 'doze' && !state.doze) loadDoze();
+      if (state.appSubtab === 'bg' && !state.bg) loadBg();
+    }
     if (tab === 'logs') loadLogs();
   }
 
@@ -860,6 +1089,7 @@
       const st = await apiCall(['sync-now']);
       applyStatus(st);
       if (state.doze) await loadDoze();
+      if (state.bg) await loadBg();
       showToast('全量同步已完成');
     } catch (err) {
       showToast(`同步失败：${err.message}`);
@@ -903,16 +1133,21 @@
     }
   });
 
+  // Doze & Background sub-tab switcher
+  document.querySelectorAll('#seg-app-mode .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchAppSubtab(btn.dataset.subtab));
+  });
+
   // Doze search & filter
   document.getElementById('doze-search').addEventListener('input', (e) => {
     state.dozeSearch = e.target.value;
     renderDoze();
   });
 
-  document.querySelectorAll('.filter-pill').forEach((btn) => {
+  document.querySelectorAll('#subpanel-doze .filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.dozeFilter = btn.dataset.filter;
-      document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('is-active', b === btn));
+      document.querySelectorAll('#subpanel-doze .filter-pill').forEach((b) => b.classList.toggle('is-active', b === btn));
       renderDoze();
     });
   });
@@ -920,6 +1155,25 @@
   document.getElementById('btn-rescan-doze').addEventListener('click', async () => {
     await Promise.all([loadDoze(), loadStatus()]);
     showToast('已重新扫描 Doze 白名单');
+  });
+
+  // Background restriction search & filter
+  document.getElementById('bg-search').addEventListener('input', (e) => {
+    state.bgSearch = e.target.value;
+    renderBg();
+  });
+
+  document.querySelectorAll('#bg-filter-row .filter-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.bgFilter = btn.dataset.bgFilter;
+      document.querySelectorAll('#bg-filter-row .filter-pill').forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderBg();
+    });
+  });
+
+  document.getElementById('btn-rescan-bg').addEventListener('click', async () => {
+    await Promise.all([loadBg(), loadStatus()]);
+    showToast('已刷新后台限制列表');
   });
 
   // Config switches (optimistic + single round-trip inline status)
@@ -931,7 +1185,9 @@
         try {
           const st = await apiCall(['set-config', key, val]);
           applyStatus(st);
-          if (key === 'RESTRICT_TRIMMED_BG') state.doze = null;
+          if (key === 'BG_RESTRICT' && state.bg) {
+            state.bg = null;
+          }
           showToast('已即时生效');
         } catch (err) {
           input.checked = !input.checked;

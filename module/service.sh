@@ -4,6 +4,7 @@ MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 LOG="$LOGDIR/run.log"
+BG_LIST="$STATEDIR/bg_restrict.list"
 APPOPS_STATE="$STATEDIR/appops_bg.state"
 DOZE_LOCK="$RUNDIR/doze.lock"
 DOZE_FUSE="$RUNDIR/doze.fuse"
@@ -117,20 +118,21 @@ sync_bg_restrict() {
     _tag="${1:-bg}"
     [ -f "$MODDIR/disable" ] && return 0
     ensure_dirs
-    if [ "$(get_conf RESTRICT_TRIMMED_BG 0)" = "1" ]; then
-        while IFS= read -r line || [ -n "$line" ]; do
-            pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
-            [ -z "$pkg" ] && continue
-            case "$pkg" in *=*) continue ;; esac
-            is_protected_pkg "$pkg" && continue
-            apply_bg_restrict_pkg "$pkg" "$_tag"
-        done < "$CONF"
+    if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
+        if [ -f "$BG_LIST" ]; then
+            while IFS= read -r line || [ -n "$line" ]; do
+                pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
+                [ -z "$pkg" ] && continue
+                is_protected_pkg "$pkg" && continue
+                apply_bg_restrict_pkg "$pkg" "$_tag"
+            done < "$BG_LIST"
+        fi
 
         if [ -f "$APPOPS_STATE" ]; then
             _stale="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
             for _sp in $_stale; do
                 [ -z "$_sp" ] && continue
-                if ! awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "" && index($0, "=") == 0) print }' "$CONF" 2>/dev/null | grep -Fqx "$_sp"; then
+                if [ ! -f "$BG_LIST" ] || ! awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "") print }' "$BG_LIST" 2>/dev/null | grep -Fqx "$_sp"; then
                     restore_bg_restrict_pkg "$_sp" "$_tag"
                 fi
             done
@@ -315,7 +317,7 @@ ensure_watchers_alive() {
 show_status() {
     ver="$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)"
     echo "=== HyperTrim ($ver) ==="
-    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) BG_RESTRICT=$(get_conf RESTRICT_TRIMMED_BG 0) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1) WIFI_SCAN_OFF=$(get_conf DISABLE_WIFI_SCAN 0) BLE_SCAN_OFF=$(get_conf DISABLE_BLE_SCAN 0)"
+    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) BG_RESTRICT=$(get_conf BG_RESTRICT 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1) WIFI_SCAN_OFF=$(get_conf DISABLE_WIFI_SCAN 0) BLE_SCAN_OFF=$(get_conf DISABLE_BLE_SCAN 0)"
     if [ -f "$MODDIR/disable" ]; then
         echo "Module: DISABLED"
     else

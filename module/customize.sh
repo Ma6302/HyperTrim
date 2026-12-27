@@ -44,9 +44,18 @@ chmod 755 "$STATEDIR"
 
 if [ -f "$CONF" ]; then
     ui_print "- Preserving existing config in $STATEDIR"
+    # Migrate v2.1.0 coupled RESTRICT_TRIMMED_BG -> independent BG_RESTRICT + bg_restrict.list
+    if grep -qE '^[[:space:]]*RESTRICT_TRIMMED_BG=' "$CONF" 2>/dev/null; then
+        _old_bg="$(grep -E '^[[:space:]]*RESTRICT_TRIMMED_BG=' "$CONF" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
+        if [ "$_old_bg" = "1" ] && [ -f "$STATEDIR/appops_bg.state" ] && [ ! -f "$STATEDIR/bg_restrict.list" ]; then
+            awk -F= '$1 != "" {print $1}' "$STATEDIR/appops_bg.state" 2>/dev/null | sort -u > "$STATEDIR/bg_restrict.list"
+            ui_print "  * Migrated active AppOps restrictions into bg_restrict.list"
+        fi
+        grep -vE '^[[:space:]]*RESTRICT_TRIMMED_BG=' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+    fi
     ensure_key "$CONF" "DOZE_TRIM" "1"
     ensure_key "$CONF" "DOZE_WATCH" "1"
-    ensure_key "$CONF" "RESTRICT_TRIMMED_BG" "0"
+    ensure_key "$CONF" "BG_RESTRICT" "1"
     ensure_key "$CONF" "AUTO_5G_FOLLOW_DATA" "1"
     ensure_key "$CONF" "DISABLE_SMART_DUAL_SIM" "1"
     ensure_key "$CONF" "IDLE_4G_MODE" "off"
@@ -61,7 +70,7 @@ elif [ -d "$LEGACY_DIR" ] && [ -f "$LEGACY_DIR/config.conf" ]; then
     tr -d '\r' < "$LEGACY_DIR/config.conf" > "$CONF"
     ensure_key "$CONF" "DOZE_TRIM" "1"
     ensure_key "$CONF" "DOZE_WATCH" "1"
-    ensure_key "$CONF" "RESTRICT_TRIMMED_BG" "0"
+    ensure_key "$CONF" "BG_RESTRICT" "1"
     ensure_key "$CONF" "AUTO_5G_FOLLOW_DATA" "1"
     ensure_key "$CONF" "DISABLE_SMART_DUAL_SIM" "1"
     ensure_key "$CONF" "IDLE_4G_MODE" "off"

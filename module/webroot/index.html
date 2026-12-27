@@ -20,7 +20,7 @@
     <header class="topbar">
       <div class="topbar-title-group">
         <h1 class="brand-title">HyperTrim</h1>
-        <span class="version-pill mono" id="header-version">v2.1.0</span>
+        <span class="version-pill mono" id="header-version">v2.2.0</span>
         <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
       </div>
       <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
@@ -83,6 +83,13 @@
             </div>
             <div class="metric-row">
               <div class="row-copy">
+                <div class="row-label">应用后台限制</div>
+                <div class="row-sub" id="ov-bg-sub">AppOps 独立管控</div>
+              </div>
+              <span class="status-badge" id="ov-bg-badge">--</span>
+            </div>
+            <div class="metric-row">
+              <div class="row-copy">
                 <div class="row-label">后台采集减负</div>
                 <div class="row-sub" id="ov-tele-sub">Perfetto / MiSight</div>
               </div>
@@ -97,37 +104,70 @@
         </div>
       </section>
 
-      <!-- Tab 2: Doze 白名单 -->
+      <!-- Tab 2: 应用管控（Doze 白名单 / 后台限制 独立切换） -->
       <section class="tab-panel" id="panel-doze" role="tabpanel" aria-labelledby="tab-doze" hidden>
-        <div class="doze-toolbar">
-          <div class="search-wrap">
-            <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            <input type="search" id="doze-search" class="search-input" placeholder="搜索应用名或包名..." autocomplete="off">
+        <div class="segmented segmented-2 subtab-bar" id="seg-app-mode" role="tablist" aria-label="应用管控模式">
+          <button type="button" class="seg-btn is-active" data-subtab="doze" role="tab" aria-selected="true">Doze 白名单</button>
+          <button type="button" class="seg-btn" data-subtab="bg" role="tab" aria-selected="false">后台限制</button>
+        </div>
+
+        <div class="subpanel" id="subpanel-doze">
+          <div class="doze-toolbar">
+            <div class="search-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="search" id="doze-search" class="search-input" placeholder="搜索应用名或包名..." autocomplete="off">
+            </div>
+            <button type="button" class="btn-chip" id="btn-rescan-doze">重扫</button>
           </div>
-          <button type="button" class="btn-chip" id="btn-rescan-doze">重扫</button>
+
+          <div class="filter-row" role="tablist" aria-label="白名单筛选">
+            <button type="button" class="filter-pill is-active" data-filter="all">全部 <span class="pill-cnt mono" id="cnt-all">0</span></button>
+            <button type="button" class="filter-pill" data-filter="trimmed">已精简 <span class="pill-cnt mono" id="cnt-trimmed">0</span></button>
+            <button type="button" class="filter-pill" data-filter="exempt">豁免中 <span class="pill-cnt mono" id="cnt-exempt">0</span></button>
+          </div>
+
+          <p class="helper-note">开启即立刻移出系统 Doze 省电白名单并防回写，与「后台限制」完全独立。</p>
+
+          <div class="group-list app-list" id="doze-app-list">
+            <div class="empty-inline">正在扫描 Doze 白名单...</div>
+          </div>
+
+          <details class="sys-details" id="sys-doze-details">
+            <summary class="sys-summary">
+              <span>系统内置只读白名单（不可热移除）</span>
+              <span class="mono" id="cnt-system">0</span>
+            </summary>
+            <div class="sys-list" id="doze-sys-list"></div>
+          </details>
         </div>
 
-        <div class="filter-row" role="tablist" aria-label="白名单筛选">
-          <button type="button" class="filter-pill is-active" data-filter="all">全部 <span class="pill-cnt mono" id="cnt-all">0</span></button>
-          <button type="button" class="filter-pill" data-filter="trimmed">已精简 <span class="pill-cnt mono" id="cnt-trimmed">0</span></button>
-          <button type="button" class="filter-pill" data-filter="exempt">豁免中 <span class="pill-cnt mono" id="cnt-exempt">0</span></button>
+        <div class="subpanel" id="subpanel-bg" hidden>
+          <div class="alert-banner" id="bg-off-note" hidden>当前「策略 → 应用后台限制」总开关已关闭；勾选仍会保存，开启总开关后生效。</div>
+
+          <div class="doze-toolbar">
+            <div class="search-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="search" id="bg-search" class="search-input" placeholder="搜索全部用户应用与可管组件..." autocomplete="off">
+            </div>
+            <button type="button" class="btn-chip" id="btn-rescan-bg">刷新</button>
+          </div>
+
+          <div class="filter-row" id="bg-filter-row" role="tablist" aria-label="后台限制筛选">
+            <button type="button" class="filter-pill is-active" data-bg-filter="all">全部 <span class="pill-cnt mono" id="bg-cnt-all">0</span></button>
+            <button type="button" class="filter-pill" data-bg-filter="restricted">已限制 <span class="pill-cnt mono" id="bg-cnt-restricted">0</span></button>
+            <button type="button" class="filter-pill" data-bg-filter="third">第三方 <span class="pill-cnt mono" id="bg-cnt-third">0</span></button>
+          </div>
+
+          <p class="helper-note">独立控制 AppOps 后台运行限制（不冻结、前台秒开，仅禁后台偷跑），取消或卸载 100% 还原。</p>
+
+          <div class="group-list app-list" id="bg-app-list">
+            <div class="empty-inline">正在加载应用列表...</div>
+          </div>
         </div>
-
-        <p class="helper-note">开启即立刻移出系统 Doze 省电白名单（无需重启），并持久化防系统回写。</p>
-
-        <div class="group-list app-list" id="doze-app-list">
-          <div class="empty-inline">正在扫描 Doze 白名单...</div>
-        </div>
-
-        <details class="sys-details" id="sys-doze-details">
-          <summary class="sys-summary">
-            <span>系统内置只读白名单（不可热移除）</span>
-            <span class="mono" id="cnt-system">0</span>
-          </summary>
-          <div class="sys-list" id="doze-sys-list"></div>
-        </details>
       </section>
 
       <!-- Tab 3: 策略配置 -->
@@ -220,10 +260,10 @@
 
             <label class="setting-row">
               <div class="row-copy">
-                <div class="row-label">精简应用联动限制后台</div>
-                <div class="row-sub">对 Doze 页已勾选应用同步施加 AppOps 后台限制（无障碍/输入法勿勾选），关闭或卸载无损还原</div>
+                <div class="row-label">应用后台限制（AppOps）</div>
+                <div class="row-sub">独立生效「应用 → 后台限制」勾选清单，不影响 Doze；关闭立即还原原值</div>
               </div>
-              <input type="checkbox" switch role="switch" class="toggle" data-conf="RESTRICT_TRIMMED_BG">
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="BG_RESTRICT">
             </label>
 
             <label class="setting-row">
@@ -302,7 +342,7 @@
             <div class="metric-row">
               <div class="row-copy">
                 <div class="row-label">当前版本</div>
-                <div class="row-sub mono" id="about-version">v2.1.0 (210)</div>
+                <div class="row-sub mono" id="about-version">v2.2.0 (220)</div>
               </div>
               <span class="status-badge" id="about-update-badge">未检查</span>
             </div>
@@ -343,7 +383,7 @@
             <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
           </svg>
         </span>
-        <span>Doze</span>
+        <span>应用</span>
       </button>
       <button type="button" class="nav-item" id="tab-tuning" role="tab" aria-selected="false" aria-controls="panel-tuning" data-tab="tuning">
         <span class="nav-pill-wrap">

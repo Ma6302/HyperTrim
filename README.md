@@ -6,11 +6,11 @@
 
 ## 核心能力
 
-1. **Doze 白名单扫描、勾选精简、防回写与可选 AppOps 后台限制**
-   - 刷入与开机自动扫描 `user` 级 Doze 省电豁免白名单，WebUI 内直接展示应用真实图标与中文名，勾选即刻生效。
-   - 复用单进程 `busybox inotifyd` 监听 `/data/system/deviceidle.xml`（仅 `:y` 原子重命名），对抗 HyperOS `powerkeeper` 开机及事后回写，内置 3 次/10 分钟防拉锯熔断并在 WebUI 透出熔断状态。
-   - 可选开启 **精简应用联动限制后台**（`RESTRICT_TRIMMED_BG`，默认关）：对已勾选的精简应用同步施加 `RUN_ANY_IN_BACKGROUND=ignore`，补齐亮屏与碎片化待机后台省电，关闭或卸载 100% 还原。
-   - 代码级硬保护 `com.dsharnessmobile.shell`（避免误移导致 SSH 依赖断联）；开源默认精简列表为空，绝不误杀新用户应用。
+1. **Doze 白名单精简与 AppOps 应用后台限制（双清单独立控制）**
+   - WebUI「应用」页内建「Doze 白名单」与「后台限制」独立双视图，直接展示应用真实图标与中文名，勾选即刻生效，互不干扰。
+   - **Doze 白名单**：复用单进程 `busybox inotifyd` 监听 `/data/system/deviceidle.xml`（仅 `:y` 原子重命名），对抗 HyperOS `powerkeeper` 开机及事后回写，内置 3 次/10 分钟防拉锯熔断并在 WebUI 透出熔断状态。
+   - **AppOps 后台限制**（`BG_RESTRICT=1`，独立清单 `bg_restrict.list` 默认为空零误杀）：可对全部已安装第三方应用及 Doze 可管组件独立施加 `RUN_ANY_IN_BACKGROUND=ignore`，不冻结、前台秒开，关闭总开关、取消勾选或卸载均 100% 还原原值。
+   - 代码级硬保护 `com.dsharnessmobile.shell`（避免误移或限制导致 SSH 依赖断联）；开源默认清单为空，绝不误杀新用户应用。
 2. **双卡 5G 随上网卡切换 + 闲时 4G + 智能双卡联动 + 通话防切网保护**
    - 动态读取 `dumpsys isub` 与活动数据卡，不写死卡槽、运营商或网络掩码，兼容 Android 17 二进制 `cmd phone` 掩码格式；通话中（VoNR/VoLTE）自动延后基带切换防止掉话。
    - 支持 **闲时双卡 4G 三档策略**（`IDLE_4G_MODE`）：

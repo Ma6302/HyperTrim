@@ -612,6 +612,18 @@ summary:focus-visible {
   background: var(--bg-recessed);
 }
 
+.segmented-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.subtab-bar {
+  margin-bottom: 12px;
+}
+
+.subpanel[hidden] {
+  display: none;
+}
+
 .segmented-compact {
   flex: 1;
 }
