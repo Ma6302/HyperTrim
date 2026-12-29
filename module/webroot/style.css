@@ -219,6 +219,11 @@ body {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding: 14px 14px calc(22px + var(--nav-h) + env(safe-area-inset-bottom, 0px));
+  transition: opacity 0.14s ease;
+}
+
+:root[data-booting="1"] .main-scroll {
+  opacity: 0;
 }
 
 .tab-panel[hidden] {
@@ -1050,6 +1055,7 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .main-scroll,
   input[type="checkbox"][switch].toggle,
   input[type="checkbox"][switch].toggle::after,
   .seg-btn,

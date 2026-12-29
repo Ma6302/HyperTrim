@@ -1,10 +1,13 @@
 #!/system/bin/sh
-# 零轮询后台采集与无线静默扫描减负：Perfetto + MiSight + Wi-Fi/BLE 后台扫描
+# 零轮询后台采集、无线静默扫描与内核 MGLRU 内存回收
 MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
 
 TELE_STATE="$STATEDIR/telemetry.state"
 SCAN_STATE="$STATEDIR/radio_scan.state"
+MGLRU_STATE="$STATEDIR/mglru.state"
+MGLRU_ENABLED_NODE="/sys/kernel/mm/lru_gen/enabled"
+MGLRU_TTL_NODE="/sys/kernel/mm/lru_gen/min_ttl_ms"
 LOG="$LOGDIR/telemetry.log"
 TELE_LOCK="$RUNDIR/telemetry.lock"
 MISIGHT_FUSE="$RUNDIR/misight.fuse"
@@ -15,6 +18,10 @@ log_msg() {
 
 has_misight() {
     [ -x /system_ext/bin/misight ]
+}
+
+has_mglru() {
+    [ -r "$MGLRU_ENABLED_NODE" ] && [ -w "$MGLRU_ENABLED_NODE" ]
 }
 
 get_saved() {
@@ -204,6 +211,93 @@ apply_radio_scan() {
     fi
 }
 
+get_mglru_saved() {
+    _k="$1"
+    [ -f "$MGLRU_STATE" ] || return 1
+    grep -E "^${_k}=" "$MGLRU_STATE" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n'
+}
+
+set_mglru_saved_once() {
+    _k="$1"
+    _v="$2"
+    ensure_dirs
+    touch "$MGLRU_STATE"
+    grep -qE "^${_k}=" "$MGLRU_STATE" 2>/dev/null && return 0
+    printf '%s=%s\n' "$_k" "$_v" >> "$MGLRU_STATE"
+}
+
+is_mglru_off_val() {
+    case "$1" in
+        ''|0|0x0|0x00|0x0000|n|N) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+restore_mglru() {
+    [ -f "$MGLRU_STATE" ] || return 0
+    has_mglru || { rm -f "$MGLRU_STATE"; return 0; }
+
+    _orig_en="$(get_mglru_saved orig_enabled)"
+    _orig_ttl="$(get_mglru_saved orig_min_ttl_ms)"
+
+    if [ -n "$_orig_en" ]; then
+        if is_mglru_off_val "$_orig_en"; then
+            printf 'n\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || printf '0\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || true
+        else
+            printf '%s\n' "$_orig_en" > "$MGLRU_ENABLED_NODE" 2>/dev/null || true
+        fi
+    fi
+    if [ -n "$_orig_ttl" ] && [ -w "$MGLRU_TTL_NODE" ]; then
+        printf '%s\n' "$_orig_ttl" > "$MGLRU_TTL_NODE" 2>/dev/null || true
+    fi
+
+    _now_en="$(cat "$MGLRU_ENABLED_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+    _now_ttl="$(cat "$MGLRU_TTL_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+    rm -f "$MGLRU_STATE"
+    log_msg "[restore] mglru: enabled -> ${_now_en:-unknown}, min_ttl_ms -> ${_now_ttl:-n/a}"
+}
+
+apply_mglru() {
+    _reason="${1:-run}"
+    [ -f "$MODDIR/disable" ] && return 0
+    has_mglru || return 0
+    ensure_dirs
+
+    if [ "$(get_conf ENABLE_MGLRU 0)" = "1" ]; then
+        _cur_en="$(cat "$MGLRU_ENABLED_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+        _cur_ttl=""
+        [ -r "$MGLRU_TTL_NODE" ] && _cur_ttl="$(cat "$MGLRU_TTL_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+
+        set_mglru_saved_once "orig_enabled" "${_cur_en:-0x0000}"
+        [ -n "$_cur_ttl" ] && set_mglru_saved_once "orig_min_ttl_ms" "$_cur_ttl"
+
+        _target_ttl="$(get_conf MGLRU_MIN_TTL_MS 1000)"
+        if ! is_uint "$_target_ttl" || [ "$_target_ttl" -gt 60000 ]; then
+            _target_ttl=1000
+        fi
+
+        _changed=0
+        if is_mglru_off_val "$_cur_en"; then
+            if printf 'y\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null; then
+                _changed=1
+            fi
+        fi
+        if [ -w "$MGLRU_TTL_NODE" ] && [ "$_cur_ttl" != "$_target_ttl" ]; then
+            if printf '%s\n' "$_target_ttl" > "$MGLRU_TTL_NODE" 2>/dev/null; then
+                _changed=1
+            fi
+        fi
+
+        if [ "$_changed" -eq 1 ]; then
+            _new_en="$(cat "$MGLRU_ENABLED_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+            _new_ttl="$(cat "$MGLRU_TTL_NODE" 2>/dev/null | tr -d ' \t\r\n')"
+            log_msg "[$_reason] mglru: enabled ${_cur_en:-unknown} -> ${_new_en:-unknown}, min_ttl_ms ${_cur_ttl:-n/a} -> ${_new_ttl:-n/a}"
+        fi
+    else
+        restore_mglru
+    fi
+}
+
 apply_all() {
     _reason="${1:-run}"
     [ -f "$MODDIR/disable" ] && return 0
@@ -211,6 +305,7 @@ apply_all() {
     apply_perfetto "$_reason"
     apply_misight "$_reason"
     apply_radio_scan "$_reason"
+    apply_mglru "$_reason"
 }
 
 restore_all() {
@@ -231,6 +326,7 @@ restore_all() {
         restore_one_setting "ble_scan_always_enabled"
         rm -f "$SCAN_STATE"
     fi
+    restore_mglru
 }
 
 run_misight_worker_locked() {
@@ -284,11 +380,17 @@ case "$1" in
     --apply-scan)
         run_with_lock --_apply-scan "${2:-manual}"
         ;;
+    --apply-mglru)
+        run_with_lock --_apply-mglru "${2:-manual}"
+        ;;
     --_apply)
         apply_all "${2:-run}"
         ;;
     --_apply-scan)
         apply_radio_scan "${2:-manual}"
+        ;;
+    --_apply-mglru)
+        apply_mglru "${2:-manual}"
         ;;
     --restore)
         run_with_lock --_restore

@@ -11,6 +11,9 @@
       if (t === 'light' || t === 'dark' || t === 'system') {
         document.documentElement.dataset.theme = t;
       }
+      if (!localStorage.getItem('hypertrim_status_cache_v1')) {
+        document.documentElement.dataset.booting = '1';
+      }
     } catch (_) {}
   </script>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +23,7 @@
     <header class="topbar">
       <div class="topbar-title-group">
         <h1 class="brand-title">HyperTrim</h1>
-        <span class="version-pill mono" id="header-version">v2.2.0</span>
+        <span class="version-pill mono" id="header-version">v2.3.0</span>
         <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
       </div>
       <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
@@ -94,6 +97,13 @@
                 <div class="row-sub" id="ov-tele-sub">Perfetto / MiSight</div>
               </div>
               <span class="status-badge" id="ov-tele-badge">--</span>
+            </div>
+            <div class="metric-row">
+              <div class="row-copy">
+                <div class="row-label">内核 MGLRU 回收</div>
+                <div class="row-sub mono" id="ov-mglru-sub">lru_gen · 检查中</div>
+              </div>
+              <span class="status-badge" id="ov-mglru-badge">--</span>
             </div>
           </div>
         </div>
@@ -240,7 +250,7 @@
         </div>
 
         <div class="section-block">
-          <h2 class="section-title">Doze 与后台采集减负</h2>
+          <h2 class="section-title">Doze、采集与内核减负</h2>
           <div class="group-list">
             <label class="setting-row">
               <div class="row-copy">
@@ -298,8 +308,16 @@
               <input type="checkbox" switch role="switch" class="toggle" data-conf="DISABLE_BLE_SCAN">
             </label>
 
+            <label class="setting-row" id="row-mglru">
+              <div class="row-copy">
+                <div class="row-label">启用内核 MGLRU 内存回收</div>
+                <div class="row-sub" id="sub-mglru">开启多代 LRU 回收并配 min_ttl=1000ms 防抖，降低内存阻塞与 kswapd 耗时，关闭或卸载还原</div>
+              </div>
+              <input type="checkbox" switch role="switch" class="toggle" data-conf="ENABLE_MGLRU" id="toggle-mglru">
+            </label>
+
             <div class="setting-col">
-              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-telemetry">恢复采集与扫描原值</button>
+              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-telemetry">恢复采集、扫描与 MGLRU 原值</button>
             </div>
           </div>
         </div>
@@ -342,7 +360,7 @@
             <div class="metric-row">
               <div class="row-copy">
                 <div class="row-label">当前版本</div>
-                <div class="row-sub mono" id="about-version">v2.2.0 (220)</div>
+                <div class="row-sub mono" id="about-version">v2.3.0 (230)</div>
               </div>
               <span class="status-badge" id="about-update-badge">未检查</span>
             </div>

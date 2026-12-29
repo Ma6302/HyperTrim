@@ -317,7 +317,7 @@ ensure_watchers_alive() {
 show_status() {
     ver="$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)"
     echo "=== HyperTrim ($ver) ==="
-    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) BG_RESTRICT=$(get_conf BG_RESTRICT 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1) WIFI_SCAN_OFF=$(get_conf DISABLE_WIFI_SCAN 0) BLE_SCAN_OFF=$(get_conf DISABLE_BLE_SCAN 0)"
+    echo "Config: DOZE_TRIM=$(get_conf DOZE_TRIM 1) DOZE_WATCH=$(get_conf DOZE_WATCH 1) BG_RESTRICT=$(get_conf BG_RESTRICT 1) AUTO_5G=$(get_conf AUTO_5G_FOLLOW_DATA 1) SMART_DUAL_OFF=$(get_conf DISABLE_SMART_DUAL_SIM 1) IDLE_4G=$(get_conf IDLE_4G_MODE off) PERFETTO_OFF=$(get_conf STOP_PERFETTO 1) MISIGHT_OFF=$(get_conf STOP_MISIGHT 1) WIFI_SCAN_OFF=$(get_conf DISABLE_WIFI_SCAN 0) BLE_SCAN_OFF=$(get_conf DISABLE_BLE_SCAN 0) MGLRU=$(get_conf ENABLE_MGLRU 0)"
     if [ -f "$MODDIR/disable" ]; then
         echo "Module: DISABLED"
     else
@@ -364,6 +364,11 @@ user,${pkg},"*) dirty_pkgs="$dirty_pkgs $pkg" ;;
     p_traced="$(pidof traced 2>/dev/null || true)"
     p_misight="$(pidof misight 2>/dev/null || true)"
     echo "Telemetry: traced=${p_traced:-stopped} misight=${p_misight:-stopped} persist.traced.enable=$(getprop persist.traced.enable)"
+    if [ -r /sys/kernel/mm/lru_gen/enabled ]; then
+        echo "MGLRU: enabled=$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null | tr -d ' \t\r\n') min_ttl_ms=$(cat /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null | tr -d ' \t\r\n')"
+    else
+        echo "MGLRU: unsupported"
+    fi
 }
 
 case "$1" in

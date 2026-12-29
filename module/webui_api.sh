@@ -67,8 +67,8 @@ list_bg_pkgs() {
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.2.0"
-    vcode="220"
+    ver="v2.3.0"
+    vcode="230"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -94,6 +94,8 @@ load_fast_meta_and_conf() {
     c_misight=1
     c_wifi_scan_off=0
     c_ble_scan_off=0
+    c_mglru=0
+    c_mglru_ttl=1000
     trimmed_list=""
 
     if [ -f "$CONF" ]; then
@@ -120,6 +122,8 @@ load_fast_meta_and_conf() {
                     else if (k=="STOP_MISIGHT") c["STOP_MISIGHT"]=v
                     else if (k=="DISABLE_WIFI_SCAN") c["DISABLE_WIFI_SCAN"]=v
                     else if (k=="DISABLE_BLE_SCAN") c["DISABLE_BLE_SCAN"]=v
+                    else if (k=="ENABLE_MGLRU") c["ENABLE_MGLRU"]=v
+                    else if (k=="MGLRU_MIN_TTL_MS") c["MGLRU_MIN_TTL_MS"]=v
                 } else {
                     if (!seen[line]++) pkgs = (pkgs == "" ? line : pkgs "\n" line)
                 }
@@ -137,12 +141,15 @@ load_fast_meta_and_conf() {
                 if ("STOP_MISIGHT" in c) print "c_misight=" c["STOP_MISIGHT"]
                 if ("DISABLE_WIFI_SCAN" in c) print "c_wifi_scan_off=" c["DISABLE_WIFI_SCAN"]
                 if ("DISABLE_BLE_SCAN" in c) print "c_ble_scan_off=" c["DISABLE_BLE_SCAN"]
+                if ("ENABLE_MGLRU" in c) print "c_mglru=" c["ENABLE_MGLRU"]
+                if ("MGLRU_MIN_TTL_MS" in c) print "c_mglru_ttl=" c["MGLRU_MIN_TTL_MS"]
             }
         ' "$CONF")"
         trimmed_list="$(list_trimmed_pkgs)"
     fi
     is_uint "$c_sim_deb" || c_sim_deb=3
     is_uint "$c_wifi_deb" || c_wifi_deb=10
+    is_uint "$c_mglru_ttl" || c_mglru_ttl=1000
 }
 
 cmd_status() {
@@ -205,8 +212,36 @@ cmd_status() {
         }
     ')"
 
+    # 单次 cmd settings list global 提取全部 9 个 global 键（替代 8 次串行 Binder IPC）
+    pref_sub=""
+    fb_md=""
+    ap_val=""
+    sk1=""
+    sk2=""
+    sk3=""
+    sk4=""
+    wifi_scan_val=""
+    ble_scan_val=""
+    eval "$(cmd settings list global 2>/dev/null | awk -F= '
+        {
+            k=$1
+            v=$0
+            sub(/^[^=]*=/, "", v)
+            gsub(/[ \t\r\n]/, "", v)
+            gsub(/[^a-zA-Z0-9._-]/, "", v)
+            if (k=="multi_sim_data_call") print "pref_sub=\"" v "\""
+            else if (k=="mobile_data") print "fb_md=\"" v "\""
+            else if (k=="airplane_mode_on") print "ap_val=\"" v "\""
+            else if (k=="smart_dual_sim") print "sk1=\"" v "\""
+            else if (k=="dual_mobile_data") print "sk2=\"" v "\""
+            else if (k=="application_dual_mobile_data") print "sk3=\"" v "\""
+            else if (k=="vice_slot_volte_data_enabled") print "sk4=\"" v "\""
+            else if (k=="wifi_scan_always_enabled") print "wifi_scan_val=\"" v "\""
+            else if (k=="ble_scan_always_enabled") print "ble_scan_val=\"" v "\""
+        }
+    ')"
+
     # SIM & Network state (单次读取 telephony.registry 同时获取 activeSub 与真实移动数据开关)
-    pref_sub="$(cmd settings get global multi_sim_data_call 2>/dev/null | tr -d ' \t\r\n')"
     active_sub=""
     md_val=""
     eval "$(dumpsys telephony.registry 2>/dev/null | awk '
@@ -225,10 +260,8 @@ cmd_status() {
         active_sub="$pref_sub"
     fi
     if [ -z "$md_val" ]; then
-        _fb="$(cmd settings get global mobile_data 2>/dev/null | tr -d ' \t\r\n')"
-        [ "$_fb" = "1" ] && md_val=1 || md_val=0
+        [ "$fb_md" = "1" ] && md_val=1 || md_val=0
     fi
-    ap_val="$(cmd settings get global airplane_mode_on 2>/dev/null | tr -d ' \t\r\n')"
     wifi_conn="$(is_wifi_connected_now)"
     wifi_bool="false"
     [ "$wifi_conn" = "1" ] && wifi_bool="true"
@@ -297,10 +330,6 @@ cmd_status() {
         }
     ')"
 
-    sk1="$(cmd settings get global smart_dual_sim 2>/dev/null | tr -d ' \t\r\n')"
-    sk2="$(cmd settings get global dual_mobile_data 2>/dev/null | tr -d ' \t\r\n')"
-    sk3="$(cmd settings get global application_dual_mobile_data 2>/dev/null | tr -d ' \t\r\n')"
-    sk4="$(cmd settings get global vice_slot_volte_data_enabled 2>/dev/null | tr -d ' \t\r\n')"
     smart_json="{\"smart_dual_sim\":\"${sk1:-null}\",\"dual_mobile_data\":\"${sk2:-null}\",\"application_dual_mobile_data\":\"${sk3:-null}\",\"vice_slot_volte_data_enabled\":\"${sk4:-null}\"}"
 
     # Telemetry & radio scan state
@@ -314,8 +343,19 @@ cmd_status() {
     pidof misight >/dev/null 2>&1 && misight_run="true"
     misight_prop="$(getprop persist.sys.misight.detectswtich 2>/dev/null | tr -d '\r')"
 
-    wifi_scan_val="$(cmd settings get global wifi_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
-    ble_scan_val="$(cmd settings get global ble_scan_always_enabled 2>/dev/null | tr -d ' \t\r\n')"
+    mglru_sup="false"
+    mglru_en=""
+    mglru_act="false"
+    mglru_ttl=""
+    if [ -r /sys/kernel/mm/lru_gen/enabled ] && [ -w /sys/kernel/mm/lru_gen/enabled ]; then
+        mglru_sup="true"
+        mglru_en="$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null | tr -d ' \t\r\n')"
+        case "$mglru_en" in
+            ''|0|0x0|0x00|0x0000|n|N) mglru_act="false" ;;
+            *) mglru_act="true" ;;
+        esac
+        [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && mglru_ttl="$(cat /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null | tr -d ' \t\r\n')"
+    fi
 
     bg_list_cnt=0
     if [ -f "$BG_LIST" ]; then
@@ -367,8 +407,8 @@ cmd_status() {
     printf '"ok":true,'
     printf '"module":{"id":"hyper_trim","name":"HyperTrim","version":"%s","versionCode":%s,"enabled":%s,"updateJson":"%s"},' \
         "$ver" "$vcode" "$mod_enabled" "$upd_url"
-    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"BG_RESTRICT":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s,"DISABLE_WIFI_SCAN":%s,"DISABLE_BLE_SCAN":%s},' \
-        "$c_doze_trim" "$c_doze_watch" "$c_bg_restrict" "$c_auto_5g" "$c_smart_off" "$c_idle_mode" "$c_sim_deb" "$c_wifi_deb" "$c_perfetto" "$c_misight" "$c_wifi_scan_off" "$c_ble_scan_off"
+    printf '"config":{"DOZE_TRIM":%s,"DOZE_WATCH":%s,"BG_RESTRICT":%s,"AUTO_5G_FOLLOW_DATA":%s,"DISABLE_SMART_DUAL_SIM":%s,"IDLE_4G_MODE":"%s","SIM_DEBOUNCE_SEC":%s,"WIFI_4G_DEBOUNCE_SEC":%s,"STOP_PERFETTO":%s,"STOP_MISIGHT":%s,"DISABLE_WIFI_SCAN":%s,"DISABLE_BLE_SCAN":%s,"ENABLE_MGLRU":%s,"MGLRU_MIN_TTL_MS":%s},' \
+        "$c_doze_trim" "$c_doze_watch" "$c_bg_restrict" "$c_auto_5g" "$c_smart_off" "$c_idle_mode" "$c_sim_deb" "$c_wifi_deb" "$c_perfetto" "$c_misight" "$c_wifi_scan_off" "$c_ble_scan_off" "$c_mglru" "$c_mglru_ttl"
     printf '"watcher":{"running":%s,"pid":%s,"rssKb":%s,"wifiWatchRunning":%s,"wifiWatchPid":%s},' \
         "$w_running" "$w_pid" "$w_rss" "$ww_running" "$ww_pid"
     printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s},' \
@@ -379,6 +419,8 @@ cmd_status() {
         "$active_sub" "$pref_sub" "$md_val" "$ap_val" "$wifi_bool" "$(json_escape "$gsm_net")" "$idle_both_4g" "$slots_json" "$smart_json"
     printf '"telemetry":{"tracedRunning":%s,"tracedProp":"%s","misightSupported":%s,"misightRunning":%s,"misightProp":"%s","wifiScanAlways":"%s","bleScanAlways":"%s"},' \
         "$traced_run" "$traced_prop" "$misight_sup" "$misight_run" "$misight_prop" "${wifi_scan_val:-null}" "${ble_scan_val:-null}"
+    printf '"mglru":{"supported":%s,"enabled":"%s","active":%s,"minTtlMs":"%s"},' \
+        "$mglru_sup" "$(json_escape "$mglru_en")" "$mglru_act" "$(json_escape "$mglru_ttl")"
     printf '"health":{"dozeFuseActive":%s,"dozeFuseRemainSec":%s,"misightFuseActive":%s,"misightFuseRemainSec":%s,"coreCtlLocked":"%s"}' \
         "$doze_fuse_active" "$doze_fuse_rem" "$misight_fuse_active" "$misight_fuse_rem" "$(json_escape "$core_ctl_locked")"
     printf '}\n'
@@ -527,11 +569,17 @@ cmd_set_config() {
     key="$1"
     val="$2"
     case "$key" in
-        DOZE_TRIM|DOZE_WATCH|BG_RESTRICT|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT|DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
+        DOZE_TRIM|DOZE_WATCH|BG_RESTRICT|AUTO_5G_FOLLOW_DATA|DISABLE_SMART_DUAL_SIM|STOP_PERFETTO|STOP_MISIGHT|DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN|ENABLE_MGLRU)
             case "$val" in
                 0|1) : ;;
                 *) printf '{"ok":false,"error":"expected 0 or 1"}\n'; return 1 ;;
             esac
+            ;;
+        MGLRU_MIN_TTL_MS)
+            if ! is_uint "$val" || [ "$val" -gt 60000 ]; then
+                printf '{"ok":false,"error":"MGLRU_MIN_TTL_MS must be 0..60000"}\n'
+                return 1
+            fi
             ;;
         IDLE_4G_MODE)
             case "$val" in
@@ -604,6 +652,9 @@ cmd_set_config() {
         DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
             /system/bin/sh "$MODDIR/telemetry.sh" --apply-scan manual >/dev/null 2>&1 || true
             ;;
+        ENABLE_MGLRU|MGLRU_MIN_TTL_MS)
+            /system/bin/sh "$MODDIR/telemetry.sh" --apply-mglru manual >/dev/null 2>&1 || true
+            ;;
     esac
 
     # 直接内联返回最新 status，省去前端二次 ksu.exec 往返
@@ -657,6 +708,7 @@ case "$1" in
         set_conf STOP_MISIGHT 0
         set_conf DISABLE_WIFI_SCAN 0
         set_conf DISABLE_BLE_SCAN 0
+        set_conf ENABLE_MGLRU 0
         /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
         /system/bin/sh "$MODDIR/telemetry.sh" --restore >/dev/null 2>&1 || true
         cmd_status

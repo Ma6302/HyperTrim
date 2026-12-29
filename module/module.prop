@@ -1,7 +1,7 @@
 id=hyper_trim
 name=HyperTrim
-version=v2.2.0
-versionCode=220
+version=v2.3.0
+versionCode=230
 author=Ma6302
-description=HyperOS/Android 零轮询精简套件：Doze 白名单精简与 AppOps 应用后台限制独立控制、双卡 5G 随上网卡切换与闲时 4G（通话保护）、无线静默扫描与 Perfetto/MiSight 零轮询减负、锁核冲突预警，卸载全量无损还原。
+description=HyperOS/Android 零轮询精简套件：Doze 白名单精简与 AppOps 应用后台限制独立控制、双卡 5G 随上网卡切换与闲时 4G（通话保护）、无线静默扫描与 Perfetto/MiSight 零轮询减负、内核 MGLRU 内存回收优化、锁核冲突预警，卸载全量无损还原。
 updateJson=https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json

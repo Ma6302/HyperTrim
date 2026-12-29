@@ -33,6 +33,8 @@ SAVED_TELE=""
 [ -f "$STATEDIR/telemetry.state" ] && SAVED_TELE="$(cat "$STATEDIR/telemetry.state" 2>/dev/null | tr -d '\r')"
 SAVED_SCAN=""
 [ -f "$STATEDIR/radio_scan.state" ] && SAVED_SCAN="$(cat "$STATEDIR/radio_scan.state" 2>/dev/null | tr -d '\r')"
+SAVED_MGLRU=""
+[ -f "$STATEDIR/mglru.state" ] && SAVED_MGLRU="$(cat "$STATEDIR/mglru.state" 2>/dev/null | tr -d '\r')"
 SAVED_APPOPS=""
 [ -f "$STATEDIR/appops_bg.state" ] && SAVED_APPOPS="$(cat "$STATEDIR/appops_bg.state" 2>/dev/null | tr -d '\r')"
 SAVED_DOZE_PKGS=""
@@ -58,6 +60,7 @@ SAVED_TELE="$3"
 SAVED_SCAN="$4"
 SAVED_APPOPS="$5"
 SAVED_DOZE_PKGS="$6"
+SAVED_MGLRU="$7"
 NR_BIT=524288
 
 wait_boot() {
@@ -122,6 +125,22 @@ restore_radio_scan() {
     done <<EOF
 $SAVED_SCAN
 EOF
+}
+
+restore_mglru() {
+    [ -n "$SAVED_MGLRU" ] || return 0
+    [ -w /sys/kernel/mm/lru_gen/enabled ] || return 0
+    orig_en="$(printf '%s\n' "$SAVED_MGLRU" | grep -E '^orig_enabled=' | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
+    orig_ttl="$(printf '%s\n' "$SAVED_MGLRU" | grep -E '^orig_min_ttl_ms=' | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
+    if [ -n "$orig_en" ]; then
+        case "$orig_en" in
+            0|0x0|0x00|0x0000|n|N) printf 'n\n' > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true ;;
+            *) printf '%s\n' "$orig_en" > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true ;;
+        esac
+    fi
+    if [ -n "$orig_ttl" ] && [ -w /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
+        printf '%s\n' "$orig_ttl" > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null || true
+    fi
 }
 
 restore_appops_bg() {
@@ -208,11 +227,12 @@ EOF
 }
 
 if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; then
-    wait_boot || { restore_telemetry; exit 0; }
+    wait_boot || { restore_telemetry; restore_mglru; exit 0; }
     sleep 5
 fi
 restore_telemetry
 restore_radio_scan
+restore_mglru
 restore_appops_bg
 restore_doze_pkgs
 restore_smart
@@ -223,13 +243,13 @@ __HYPER_TRIM_RESTORE_EOF__
 )"
 
 if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" >/dev/null 2>&1 || true
+    /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" "$SAVED_MGLRU" >/dev/null 2>&1 || true
 else
     BB="$(find_busybox)"
     if [ -n "$BB" ]; then
-        nohup "$BB" setsid /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" </dev/null >/dev/null 2>&1 &
+        nohup "$BB" setsid /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" "$SAVED_MGLRU" </dev/null >/dev/null 2>&1 &
     else
-        nohup /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" </dev/null >/dev/null 2>&1 &
+        nohup /system/bin/sh -c "$RESTORE_BODY" _ "$SAVED_MASKS" "$SAVED_SMART" "$SAVED_TELE" "$SAVED_SCAN" "$SAVED_APPOPS" "$SAVED_DOZE_PKGS" "$SAVED_MGLRU" </dev/null >/dev/null 2>&1 &
     fi
 fi
 exit 0

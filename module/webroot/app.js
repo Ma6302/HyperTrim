@@ -4,6 +4,7 @@
   const API_SH = '/data/adb/modules/hyper_trim/webui_api.sh';
   const HAS_KSU = typeof globalThis.ksu?.exec === 'function';
   const THEME_KEY = 'hypertrim_theme';
+  const STATUS_CACHE_KEY = 'hypertrim_status_cache_v1';
 
   const SUGGEST_TRIM = new Set([
     'com.taobao.taobao',
@@ -85,6 +86,8 @@
       STOP_MISIGHT: 1,
       DISABLE_WIFI_SCAN: 0,
       DISABLE_BLE_SCAN: 0,
+      ENABLE_MGLRU: 0,
+      MGLRU_MIN_TTL_MS: 1000,
     },
     trimmed: new Set([
       'com.taobao.taobao',
@@ -149,8 +152,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.2.0',
-        versionCode: 220,
+        version: 'v2.3.0',
+        versionCode: 230,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -201,6 +204,12 @@
         wifiScanAlways: mockStore.config.DISABLE_WIFI_SCAN === 1 ? '0' : '1',
         bleScanAlways: mockStore.config.DISABLE_BLE_SCAN === 1 ? '0' : 'null',
       },
+      mglru: {
+        supported: true,
+        enabled: mockStore.config.ENABLE_MGLRU === 1 ? '0x0003' : '0x0000',
+        active: mockStore.config.ENABLE_MGLRU === 1,
+        minTtlMs: mockStore.config.ENABLE_MGLRU === 1 ? String(mockStore.config.MGLRU_MIN_TTL_MS) : '0',
+      },
       health: {
         dozeFuseActive: false,
         dozeFuseRemainSec: 0,
@@ -224,6 +233,7 @@
       mockStore.config.STOP_MISIGHT = 0;
       mockStore.config.DISABLE_WIFI_SCAN = 0;
       mockStore.config.DISABLE_BLE_SCAN = 0;
+      mockStore.config.ENABLE_MGLRU = 0;
       return mockStatus();
     }
     if (cmd === 'set-config') {
@@ -386,19 +396,44 @@
     dlg.addEventListener('pointerup', (e) => { if (pressedOut && outside(e)) dlg.close('cancel'); });
   }
 
+  function finishBootReveal() {
+    delete document.documentElement.dataset.booting;
+  }
+
+  function loadCachedStatus() {
+    if (!HAS_KSU) return null;
+    try {
+      const raw = localStorage.getItem(STATUS_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.module && parsed.sim ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCachedStatus(st) {
+    if (!HAS_KSU || !st || !st.module) return;
+    try {
+      localStorage.setItem(STATUS_CACHE_KEY, JSON.stringify(st));
+    } catch (_) {}
+  }
+
   // --- Rendering ---
-  function applyStatus(st) {
+  function applyStatus(st, opts = {}) {
     if (!st || !st.module) return;
     state.status = st;
+    if (!opts.fromCache) saveCachedStatus(st);
     renderOverview();
     renderTuning();
+    finishBootReveal();
   }
 
   function renderOverview() {
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.2.0';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.3.0';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
@@ -574,6 +609,29 @@
       tBadge.textContent = '默认';
       tBadge.className = 'status-badge';
     }
+
+    const mg = st.mglru || { supported: false, enabled: '', active: false, minTtlMs: '' };
+    const mgBadge = document.getElementById('ov-mglru-badge');
+    const mgSub = document.getElementById('ov-mglru-sub');
+    if (mgBadge && mgSub) {
+      if (!mg.supported) {
+        mgSub.textContent = '当前内核未暴露 lru_gen 节点';
+        mgBadge.textContent = '不支持';
+        mgBadge.className = 'status-badge';
+      } else if (mg.active) {
+        mgSub.textContent = `enabled=${mg.enabled || 'y'} · min_ttl=${mg.minTtlMs || '0'}ms`;
+        mgBadge.textContent = mg.enabled || '已启用';
+        mgBadge.className = 'status-badge is-ok mono';
+      } else if (Number(cfg.ENABLE_MGLRU) === 1) {
+        mgSub.textContent = `配置已开但内核为 ${mg.enabled || '0x0000'}，点全量同步生效`;
+        mgBadge.textContent = '待同步';
+        mgBadge.className = 'status-badge is-warn';
+      } else {
+        mgSub.textContent = `传统 LRU（${mg.enabled || '0x0000'}）· 策略页可按需开启`;
+        mgBadge.textContent = '默认';
+        mgBadge.className = 'status-badge';
+      }
+    }
   }
 
   function renderTuning() {
@@ -611,6 +669,21 @@
       bleScanSub.textContent = bs === '0'
         ? '当前已关闭（ble_scan_always_enabled=0）；使用小米妙享/蓝牙近场解锁请关闭此项'
         : '关闭 ble_scan_always_enabled；使用小米妙享/蓝牙近场解锁请保持关闭';
+    }
+
+    const mg = st.mglru || { supported: false, enabled: '', active: false, minTtlMs: '' };
+    const mglruToggle = document.getElementById('toggle-mglru');
+    const mglruSub = document.getElementById('sub-mglru');
+    if (mglruToggle && mglruSub) {
+      if (!mg.supported) {
+        mglruToggle.disabled = true;
+        mglruSub.textContent = '当前内核无 lru_gen 节点，已自动禁用';
+      } else {
+        mglruToggle.disabled = false;
+        mglruSub.textContent = mg.active
+          ? `已生效（enabled=${mg.enabled} · min_ttl=${mg.minTtlMs || '0'}ms），降低内存阻塞与 kswapd 开销，关闭或卸载还原`
+          : `当前为传统 LRU（${mg.enabled || '0x0000'}），开启后配 min_ttl=${cfg.MGLRU_MIN_TTL_MS ?? 1000}ms 防抖`;
+      }
     }
 
     const mode = cfg.IDLE_4G_MODE || 'off';
@@ -987,7 +1060,7 @@
         const body = document.createElement('span');
         body.className = 'log-body';
         if (/FAILED|ERROR/i.test(m[2])) body.classList.add('is-err');
-        else if (/removed|DATA->5G|STANDBY->4G|IDLE->4G|ctl\.stop|restore/i.test(m[2])) body.classList.add('is-ok');
+        else if (/removed|DATA->5G|STANDBY->4G|IDLE->4G|ctl\.stop|restore|mglru:/i.test(m[2])) body.classList.add('is-ok');
         body.textContent = m[2];
         row.append(ts, body);
       } else {
@@ -1119,15 +1192,15 @@
 
   document.getElementById('btn-restore-telemetry').addEventListener('click', async () => {
     const ok = await confirmAction(
-      '恢复采集与无线扫描原值？',
-      '将关闭 Perfetto、MiSight 与 Wi-Fi/蓝牙静默扫描减负，并还原所有系统属性、服务与扫描设置原值。',
+      '恢复采集、扫描与 MGLRU 原值？',
+      '将关闭 Perfetto、MiSight、Wi-Fi/蓝牙静默扫描与内核 MGLRU 减负，并还原所有系统属性、服务、扫描设置与 lru_gen 原值。',
       '恢复原值'
     );
     if (!ok) return;
     try {
       const st = await apiCall(['restore-telemetry']);
       applyStatus(st);
-      showToast('已恢复采集与扫描原值');
+      showToast('已恢复采集、扫描与 MGLRU 原值');
     } catch (err) {
       showToast(`恢复失败：${err.message}`);
     }
@@ -1324,7 +1397,13 @@
     }
   });
 
-  // Init
+  // Init: hydrate last status snapshot synchronously before first paint (0ms no-flash)
   applyTheme(state.theme);
-  refreshAll();
+  const cachedStatus = loadCachedStatus();
+  if (cachedStatus) {
+    applyStatus(cachedStatus, { fromCache: true });
+  } else {
+    setTimeout(finishBootReveal, 900);
+  }
+  refreshAll().finally(finishBootReveal);
 })();

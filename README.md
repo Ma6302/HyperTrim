@@ -18,14 +18,15 @@
      - `nodata`：关闭移动数据开关时双卡均回退 4G（0 额外进程）。
      - `wifi_and_nodata`：连上 Wi-Fi 或关闭移动数据时双卡回退 4G（按需启动内核 Netlink `ip monitor address rule`，连 Wi-Fi 防抖 10s、断 Wi-Fi 3s 快切恢复 5G，覆盖路由器断网回退与连通性验证）。
    - 可选无损联动关闭 HyperOS 智能双卡（`smart_dual_sim` / `dual_mobile_data` / `application_dual_mobile_data` / `vice_slot_volte_data_enabled`），仅处理原值为 `1` 的键并持久化备份，关闭开关或卸载均完整还原。
-3. **零轮询后台采集与无线静默扫描减负 + 锁核冲突预警**
+3. **零轮询后台采集、无线静默扫描与内核 MGLRU 内存回收 + 锁核冲突预警**
    - **关闭 Perfetto 追踪**（`STOP_PERFETTO=1`，默认开）：设置 `persist.traced.enable=0`，由系统原生停止 `traced` / `traced_probes`。
    - **零轮询关闭 MiSight 采集**（`STOP_MISIGHT=1`，默认开，仅 HyperOS 自动检测生效）：通过同一 `inotifyd` 监听 `/data/miuilog/misight/misight.pid` 在复活瞬间停止，无需轮询看门狗，带防拉锯熔断；非小米机型自动跳过。
    - **关闭 Wi-Fi / 蓝牙后台静默扫描**（`DISABLE_WIFI_SCAN` / `DISABLE_BLE_SCAN`，默认关）：按需关闭 `wifi_scan_always_enabled` 与 `ble_scan_always_enabled`，备份原值，卸载还原。
+   - **内核 MGLRU 内存回收**（`ENABLE_MGLRU`，默认关；`MGLRU_MIN_TTL_MS=1000`）：对已编译 `CONFIG_LRU_GEN` 但默认关闭的内核（如 Android 16/17 GKI 6.12），按需启用 `/sys/kernel/mm/lru_gen/enabled` 并配置 `min_ttl_ms=1000` 防抖窗口，降低内存回收阻塞（PSI）与 `kswapd` 单位 CPU 消耗；无节点内核自动禁用，备份原厂值，关闭开关或卸载 100% 还原。
    - **只读 `core_ctl` 锁核冲突预警**：打开 WebUI 时只读检测 CPU `core_ctl` 权限是否被其他模块锁死为只读，正常时隐藏，异常时告警。
 4. **外置状态目录 & 彻底无损卸载**
    - 用户配置与原始备份均保存在 `/data/adb/hyper_trim_state/`，通过 KernelSU 在线更新或重刷 Zip 不会冲掉原始掩码与配置。
-   - `uninstall.sh` 专门适配 KernelSU `post-fs-data` 早启卸载机制：在模块目录删除前读入所有备份并经 `setsid` 脱离后台，等开机与基带就绪后无损还原双卡 5G、智能双卡、Doze 白名单、AppOps 后台限制、无线静默扫描与遥测属性/进程，清空所有运行态与状态目录。
+   - `uninstall.sh` 专门适配 KernelSU `post-fs-data` 早启卸载机制：在模块目录删除前读入所有备份并经 `setsid` 脱离后台，等开机与基带就绪后无损还原双卡 5G、智能双卡、Doze 白名单、AppOps 后台限制、无线静默扫描、内核 MGLRU 与遥测属性/进程，清空所有运行态与状态目录。
 
 ## 安装与在线更新
 

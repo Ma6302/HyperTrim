@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.3.0 (2026-12-30)
+
+- **新增内核 MGLRU 多代 LRU 内存回收开关**（`ENABLE_MGLRU`，默认关；`MGLRU_MIN_TTL_MS=1000`）：
+  - 针对已编译 `CONFIG_LRU_GEN` 但默认关闭（`0x0000`）的内核（如 Android 16/17 GKI 6.12），支持一键写入 `y` 开启并同步配置 `min_ttl_ms=1000`（Google Android 标准工作集防抖窗口）；在同稳态 A/B/A 实机测试中显著降低内存阻塞（PSI `some` / `full`）与 `kswapd0` 单位回收 CPU 消耗，且与小米 `mi_reclaim` 完全兼容。
+  - 自动检测 `/sys/kernel/mm/lru_gen/enabled` 读写能力，不支持的内核自动静默跳过并在 WebUI 置灰提示；首次开启时将原厂 `enabled` 与 `min_ttl_ms` 备份至 `/data/adb/hyper_trim_state/mglru.state`（不误伤出厂已开启 MGLRU 的机型），关闭开关、「恢复采集、扫描与 MGLRU 原值」或卸载模块均 100% 还原原值。
+  - WebUI 概览页新增「内核 MGLRU 回收」实时状态读数行，策略页新增即时生效开关，无需重启即可热切换。
+- **WebUI 首帧零闪烁与状态接口优化**：
+  - 引入 `localStorage` 状态快照同步水合（Stale-While-Revalidate），再次打开 WebUI 在首帧绘制前即渲染完整双卡与运行状态，彻底消除先闪空占位再撑开布局的跳动；首次无缓存启动改为优雅淡入（带超时兜底）。
+  - `webui_api.sh status` 将 8 次串行 `cmd settings get global` 合并为单次 `cmd settings list global` 提取，降低状态接口 Binder IPC 次数。
+
 ## v2.2.0 (2026-12-27)
 
 - **Doze 白名单精简与应用后台限制彻底解耦、独立控制**：
