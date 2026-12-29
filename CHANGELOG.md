@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.3.1 (2026-12-30)
+
+- **加固全链路无损还原逻辑，还原失败时保留备份不误删**：
+  - `telemetry.sh`（`restore_mglru` / `restore_one_prop` / `restore_one_setting` / `restore_all`）、`service.sh`（`restore_bg_restrict_pkg` / `sync_bg_restrict`）与 `sim_5g_follow.sh`（`restore_smart_dual_sim`）均改为确认写回成功后再清除对应备份记录；若写回失败则记录 `[restore-fail]` / `bg-restore-fail` 日志、保留原值备份并返回非零退出码（AppOps 还原遇到已卸载应用时，经 `pm` 确认包不存在后自动清理过期记录）。
+  - `webui_api.sh bg-toggle restore` 改为先确认 AppOps 还原成功再从清单移除，失败时前端即时回滚开关并提示。
+  - `uninstall.sh` 改为保留 `/data/adb/hyper_trim_state/` 至各项还原确认成功后逐项清除，全部还原成功后再通过 `rmdir` 实现零残留，避免早启卸载窗口中断或单项还原失败导致备份丢失。
+- **修正 MGLRU 位掩码状态判断**：
+  - 按 Linux 内核 `LRU_GEN_CORE`（bit 0 = `0x0001`）精确判断 `/sys/kernel/mm/lru_gen/enabled` 启停状态，修复部分内核默认值为 `0x0002` / `0x0004` / `0x0006` 时误判为已启用并跳过开启的问题；还原非全零掩码时原样写回原值。
+- **收紧配置数值校验，防止前导零破坏 JSON 与超长整数溢出**：
+  - `common.sh` 新增规范无前导零与位数防溢出校验 `is_uint_range`，覆盖 `MGLRU_MIN_TTL_MS`（`0..60000`）、`SIM_DEBOUNCE_SEC`（`1..30`）与 `WIFI_4G_DEBOUNCE_SEC`（`3..60`），拦截 `01000`、超长数字绕过上限等异常输入，并在 `webui_api.sh` 读取配置输出 JSON 前兜底清洗。
+
 ## v2.3.0 (2026-12-30)
 
 - **新增内核 MGLRU 多代 LRU 内存回收开关**（`ENABLE_MGLRU`，默认关；`MGLRU_MIN_TTL_MS=1000`）：

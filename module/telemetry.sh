@@ -44,6 +44,7 @@ del_saved() {
     [ -f "$TELE_STATE" ] || return 0
     grep -vE "^${_k}=" "$TELE_STATE" > "$TELE_STATE.tmp" 2>/dev/null || : > "$TELE_STATE.tmp"
     mv -f "$TELE_STATE.tmp" "$TELE_STATE"
+    [ -s "$TELE_STATE" ] || rm -f "$TELE_STATE"
 }
 
 save_prop_orig() {
@@ -68,16 +69,27 @@ restore_one_prop() {
     [ -n "$_orig" ] || return 0
     if [ "$_orig" = "__UNSET__" ]; then
         if command -v resetprop >/dev/null 2>&1; then
-            resetprop -d "$_prop" >/dev/null 2>&1 || setprop "$_prop" "" >/dev/null 2>&1 || true
-        else
-            setprop "$_prop" "" >/dev/null 2>&1 || true
+            if resetprop -d "$_prop" >/dev/null 2>&1 || setprop "$_prop" "" >/dev/null 2>&1; then
+                del_saved "$_prop"
+                log_msg "[restore] prop $_prop -> (unset)"
+                return 0
+            fi
+        elif setprop "$_prop" "" >/dev/null 2>&1; then
+            del_saved "$_prop"
+            log_msg "[restore] prop $_prop -> (unset)"
+            return 0
         fi
-        log_msg "[restore] prop $_prop -> (unset)"
+        log_msg "[restore-fail] prop $_prop -> (unset) failed; backup kept"
+        return 1
     else
-        setprop "$_prop" "$_orig" >/dev/null 2>&1 || true
-        log_msg "[restore] prop $_prop -> $_orig"
+        if setprop "$_prop" "$_orig" >/dev/null 2>&1; then
+            del_saved "$_prop"
+            log_msg "[restore] prop $_prop -> $_orig"
+            return 0
+        fi
+        log_msg "[restore-fail] prop $_prop -> $_orig failed; backup kept"
+        return 1
     fi
-    del_saved "$_prop"
 }
 
 apply_perfetto() {
@@ -119,12 +131,18 @@ apply_misight() {
         fi
     else
         if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
-            restore_one_prop "persist.log.tag.misight"
-            restore_one_prop "persist.sys.perfdebug.monitor.enable"
-            restore_one_prop "persist.sys.misight.detectswtich"
-            del_saved "MISIGHT_STOPPED"
-            setprop ctl.start misight >/dev/null 2>&1 || true
-            log_msg "[restore] misight: ctl.start issued"
+            _ms_rc=0
+            restore_one_prop "persist.log.tag.misight" || _ms_rc=1
+            restore_one_prop "persist.sys.perfdebug.monitor.enable" || _ms_rc=1
+            restore_one_prop "persist.sys.misight.detectswtich" || _ms_rc=1
+            if setprop ctl.start misight >/dev/null 2>&1; then
+                del_saved "MISIGHT_STOPPED"
+                log_msg "[restore] misight: ctl.start issued"
+            else
+                log_msg "[restore-fail] misight: ctl.start failed; backup kept"
+                _ms_rc=1
+            fi
+            return "$_ms_rc"
         fi
     fi
 }
@@ -172,13 +190,22 @@ restore_one_setting() {
     _orig="$(get_scan_saved "$_key")"
     [ -n "$_orig" ] || return 0
     if [ "$_orig" = "__UNSET__" ]; then
-        cmd settings delete global "$_key" >/dev/null 2>&1 || true
-        log_msg "[restore] setting global.$_key -> (deleted)"
+        if cmd settings delete global "$_key" >/dev/null 2>&1; then
+            del_scan_saved "$_key"
+            log_msg "[restore] setting global.$_key -> (deleted)"
+            return 0
+        fi
+        log_msg "[restore-fail] setting global.$_key -> (deleted) failed; backup kept"
+        return 1
     else
-        cmd settings put global "$_key" "$_orig" >/dev/null 2>&1 || true
-        log_msg "[restore] setting global.$_key -> $_orig"
+        if cmd settings put global "$_key" "$_orig" >/dev/null 2>&1; then
+            del_scan_saved "$_key"
+            log_msg "[restore] setting global.$_key -> $_orig"
+            return 0
+        fi
+        log_msg "[restore-fail] setting global.$_key -> $_orig failed; backup kept"
+        return 1
     fi
-    del_scan_saved "$_key"
 }
 
 apply_radio_scan() {
@@ -226,35 +253,42 @@ set_mglru_saved_once() {
     printf '%s=%s\n' "$_k" "$_v" >> "$MGLRU_STATE"
 }
 
-is_mglru_off_val() {
-    case "$1" in
-        ''|0|0x0|0x00|0x0000|n|N) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 restore_mglru() {
     [ -f "$MGLRU_STATE" ] || return 0
-    has_mglru || { rm -f "$MGLRU_STATE"; return 0; }
+    [ -e "$MGLRU_ENABLED_NODE" ] || { rm -f "$MGLRU_STATE"; return 0; }
 
     _orig_en="$(get_mglru_saved orig_enabled)"
     _orig_ttl="$(get_mglru_saved orig_min_ttl_ms)"
+    _ok=1
 
     if [ -n "$_orig_en" ]; then
-        if is_mglru_off_val "$_orig_en"; then
-            printf 'n\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || printf '0\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || true
+        if [ -w "$MGLRU_ENABLED_NODE" ]; then
+            if is_mglru_zero_val "$_orig_en"; then
+                printf 'n\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || printf '0\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null || _ok=0
+            else
+                printf '%s\n' "$_orig_en" > "$MGLRU_ENABLED_NODE" 2>/dev/null || _ok=0
+            fi
         else
-            printf '%s\n' "$_orig_en" > "$MGLRU_ENABLED_NODE" 2>/dev/null || true
+            _ok=0
         fi
     fi
-    if [ -n "$_orig_ttl" ] && [ -w "$MGLRU_TTL_NODE" ]; then
-        printf '%s\n' "$_orig_ttl" > "$MGLRU_TTL_NODE" 2>/dev/null || true
+    if [ -n "$_orig_ttl" ] && [ -e "$MGLRU_TTL_NODE" ]; then
+        if [ -w "$MGLRU_TTL_NODE" ]; then
+            printf '%s\n' "$_orig_ttl" > "$MGLRU_TTL_NODE" 2>/dev/null || _ok=0
+        else
+            _ok=0
+        fi
     fi
 
     _now_en="$(cat "$MGLRU_ENABLED_NODE" 2>/dev/null | tr -d ' \t\r\n')"
     _now_ttl="$(cat "$MGLRU_TTL_NODE" 2>/dev/null | tr -d ' \t\r\n')"
-    rm -f "$MGLRU_STATE"
-    log_msg "[restore] mglru: enabled -> ${_now_en:-unknown}, min_ttl_ms -> ${_now_ttl:-n/a}"
+    if [ "$_ok" -eq 1 ]; then
+        rm -f "$MGLRU_STATE"
+        log_msg "[restore] mglru: enabled -> ${_now_en:-unknown}, min_ttl_ms -> ${_now_ttl:-n/a}"
+        return 0
+    fi
+    log_msg "[restore-fail] mglru: failed to restore (target enabled=${_orig_en:-n/a} ttl=${_orig_ttl:-n/a}, now enabled=${_now_en:-unknown} ttl=${_now_ttl:-n/a}; backup kept)"
+    return 1
 }
 
 apply_mglru() {
@@ -272,12 +306,10 @@ apply_mglru() {
         [ -n "$_cur_ttl" ] && set_mglru_saved_once "orig_min_ttl_ms" "$_cur_ttl"
 
         _target_ttl="$(get_conf MGLRU_MIN_TTL_MS 1000)"
-        if ! is_uint "$_target_ttl" || [ "$_target_ttl" -gt 60000 ]; then
-            _target_ttl=1000
-        fi
+        is_uint_range "$_target_ttl" 0 60000 || _target_ttl=1000
 
         _changed=0
-        if is_mglru_off_val "$_cur_en"; then
+        if ! is_mglru_enabled_val "$_cur_en"; then
             if printf 'y\n' > "$MGLRU_ENABLED_NODE" 2>/dev/null; then
                 _changed=1
             fi
@@ -309,24 +341,28 @@ apply_all() {
 }
 
 restore_all() {
+    _rc=0
     if [ -f "$TELE_STATE" ]; then
-        restore_one_prop "persist.traced.enable"
-        restore_one_prop "persist.log.tag.misight"
-        restore_one_prop "persist.sys.perfdebug.monitor.enable"
-        restore_one_prop "persist.sys.misight.detectswtich"
+        restore_one_prop "persist.traced.enable" || _rc=1
+        restore_one_prop "persist.log.tag.misight" || _rc=1
+        restore_one_prop "persist.sys.perfdebug.monitor.enable" || _rc=1
+        restore_one_prop "persist.sys.misight.detectswtich" || _rc=1
         if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
-            del_saved "MISIGHT_STOPPED"
-            has_misight && setprop ctl.start misight >/dev/null 2>&1 || true
-            log_msg "[restore] misight: ctl.start issued"
+            if ! has_misight || setprop ctl.start misight >/dev/null 2>&1; then
+                del_saved "MISIGHT_STOPPED"
+                has_misight && log_msg "[restore] misight: ctl.start issued"
+            else
+                log_msg "[restore-fail] misight: ctl.start failed; backup kept"
+                _rc=1
+            fi
         fi
-        rm -f "$TELE_STATE"
     fi
     if [ -f "$SCAN_STATE" ]; then
-        restore_one_setting "wifi_scan_always_enabled"
-        restore_one_setting "ble_scan_always_enabled"
-        rm -f "$SCAN_STATE"
+        restore_one_setting "wifi_scan_always_enabled" || _rc=1
+        restore_one_setting "ble_scan_always_enabled" || _rc=1
     fi
-    restore_mglru
+    restore_mglru || _rc=1
+    return "$_rc"
 }
 
 run_misight_worker_locked() {

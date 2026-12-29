@@ -26,8 +26,44 @@ ensure_dirs() {
 
 is_uint() {
     case "$1" in
+        0) return 0 ;;
+        [1-9]*)
+            case "$1" in
+                *[!0-9]*) return 1 ;;
+                *) return 0 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+is_uint_range() {
+    _v="$1"
+    _min="$2"
+    _max="$3"
+    is_uint "$_v" || return 1
+    [ "${#_v}" -le "${#_max}" ] || return 1
+    [ "$_v" -ge "$_min" ] && [ "$_v" -le "$_max" ]
+}
+
+# Linux lru_gen/enabled 位掩码：bit 0 (0x0001 = LRU_GEN_CORE) 为 MGLRU 主开关
+# 0x0002 / 0x0004 / 0x0006 等偶数值仅置位辅助选项，主开关实际关闭
+is_mglru_enabled_val() {
+    case "$1" in
+        y|Y) return 0 ;;
+        0x*[!0-9a-fA-F]*|0X*[!0-9a-fA-F]*|0x|0X) return 1 ;;
+        0x*[13579bdfBDF]|0X*[13579bdfBDF]) return 0 ;;
+        0x*|0X*) return 1 ;;
         ''|*[!0-9]*) return 1 ;;
-        *) return 0 ;;
+        *[13579]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_mglru_zero_val() {
+    case "$1" in
+        0|0x0|0x00|0x0000|n|N) return 0 ;;
+        *) return 1 ;;
     esac
 }
 

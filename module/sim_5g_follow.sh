@@ -71,15 +71,27 @@ apply_smart_dual_sim() {
 
 restore_smart_dual_sim() {
     [ -f "$SMART_STATE" ] || return 0
+    _keep=""
+    _rc=0
     while IFS='=' read -r _k _v || [ -n "$_k" ]; do
         _k="$(printf '%s' "$_k" | tr -d ' \t\r\n')"
         _v="$(printf '%s' "$_v" | tr -d ' \t\r\n')"
         [ -z "$_k" ] || [ -z "$_v" ] && continue
         if cmd settings put global "$_k" "$_v" >/dev/null 2>&1; then
             log_msg "[restore] smart_dual_sim: global.$_k -> $_v"
+        else
+            log_msg "[restore-fail] smart_dual_sim: global.$_k -> $_v failed; backup kept"
+            _keep="${_keep}${_k}=${_v}
+"
+            _rc=1
         fi
     done < "$SMART_STATE"
-    rm -f "$SMART_STATE"
+    if [ -n "$_keep" ]; then
+        printf '%s' "$_keep" > "$SMART_STATE.tmp" 2>/dev/null && mv -f "$SMART_STATE.tmp" "$SMART_STATE"
+    else
+        rm -f "$SMART_STATE"
+    fi
+    return "$_rc"
 }
 
 is_wifi_connected() {
@@ -309,9 +321,9 @@ run_with_lock() {
 
 run_worker_locked() {
     deb="$(get_conf SIM_DEBOUNCE_SEC 3)"
-    is_uint "$deb" || deb=3
+    is_uint_range "$deb" 1 30 || deb=3
     wifi_deb="$(get_conf WIFI_4G_DEBOUNCE_SEC 10)"
-    is_uint "$wifi_deb" || wifi_deb=10
+    is_uint_range "$wifi_deb" 3 60 || wifi_deb=10
     idle_mode="$(get_conf IDLE_4G_MODE off)"
 
     while [ -f "$DIRTY" ]; do

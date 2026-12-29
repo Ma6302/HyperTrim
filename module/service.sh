@@ -103,21 +103,38 @@ apply_bg_restrict_pkg() {
     fi
 }
 
+is_pkg_confirmed_uninstalled() {
+    _p="$1"
+    [ -n "$_p" ] || return 1
+    pm path android >/dev/null 2>&1 || return 1
+    ! pm path "$_p" >/dev/null 2>&1
+}
+
 restore_bg_restrict_pkg() {
     _pkg="$1"
     _tag="${2:-bg}"
     [ -n "$_pkg" ] || return 0
     _orig="$(get_saved_appops "$_pkg")"
     [ -n "$_orig" ] || return 0
-    cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND "$_orig" >/dev/null 2>&1 || true
-    del_saved_appops "$_pkg"
-    log_line "$LOG" "[$_tag] bg-restore $_pkg (-> $_orig)"
+    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND "$_orig" >/dev/null 2>&1; then
+        del_saved_appops "$_pkg"
+        log_line "$LOG" "[$_tag] bg-restore $_pkg (-> $_orig)"
+        return 0
+    fi
+    if is_pkg_confirmed_uninstalled "$_pkg"; then
+        del_saved_appops "$_pkg"
+        log_line "$LOG" "[$_tag] bg-restore $_pkg skipped (uninstalled, backup pruned)"
+        return 0
+    fi
+    log_line "$LOG" "[$_tag] bg-restore-fail $_pkg (target=$_orig; backup kept)"
+    return 1
 }
 
 sync_bg_restrict() {
     _tag="${1:-bg}"
     [ -f "$MODDIR/disable" ] && return 0
     ensure_dirs
+    _rc=0
     if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
         if [ -f "$BG_LIST" ]; then
             while IFS= read -r line || [ -n "$line" ]; do
@@ -133,7 +150,7 @@ sync_bg_restrict() {
             for _sp in $_stale; do
                 [ -z "$_sp" ] && continue
                 if [ ! -f "$BG_LIST" ] || ! awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "") print }' "$BG_LIST" 2>/dev/null | grep -Fqx "$_sp"; then
-                    restore_bg_restrict_pkg "$_sp" "$_tag"
+                    restore_bg_restrict_pkg "$_sp" "$_tag" || _rc=1
                 fi
             done
         fi
@@ -142,11 +159,11 @@ sync_bg_restrict() {
             _all="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
             for _ap in $_all; do
                 [ -z "$_ap" ] && continue
-                restore_bg_restrict_pkg "$_ap" "$_tag"
+                restore_bg_restrict_pkg "$_ap" "$_tag" || _rc=1
             done
-            rm -f "$APPOPS_STATE"
         fi
     fi
+    return "$_rc"
 }
 
 has_target_in_xml() {
@@ -384,7 +401,7 @@ case "$1" in
         ;;
     --sync-bg-restrict)
         sync_bg_restrict "manual"
-        exit 0
+        exit $?
         ;;
     --bg-apply)
         apply_bg_restrict_pkg "$2" "webui"
@@ -392,7 +409,7 @@ case "$1" in
         ;;
     --bg-restore)
         restore_bg_restrict_pkg "$2" "webui"
-        exit 0
+        exit $?
         ;;
     --sync-watchers)
         start_watchers

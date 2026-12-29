@@ -67,8 +67,8 @@ list_bg_pkgs() {
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.3.0"
-    vcode="230"
+    ver="v2.3.1"
+    vcode="231"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -147,9 +147,20 @@ load_fast_meta_and_conf() {
         ' "$CONF")"
         trimmed_list="$(list_trimmed_pkgs)"
     fi
-    is_uint "$c_sim_deb" || c_sim_deb=3
-    is_uint "$c_wifi_deb" || c_wifi_deb=10
-    is_uint "$c_mglru_ttl" || c_mglru_ttl=1000
+    case "$c_doze_trim" in 0|1) : ;; *) c_doze_trim=1 ;; esac
+    case "$c_doze_watch" in 0|1) : ;; *) c_doze_watch=1 ;; esac
+    case "$c_bg_restrict" in 0|1) : ;; *) c_bg_restrict=1 ;; esac
+    case "$c_auto_5g" in 0|1) : ;; *) c_auto_5g=1 ;; esac
+    case "$c_smart_off" in 0|1) : ;; *) c_smart_off=1 ;; esac
+    case "$c_idle_mode" in off|nodata|wifi_and_nodata) : ;; *) c_idle_mode="off" ;; esac
+    case "$c_perfetto" in 0|1) : ;; *) c_perfetto=1 ;; esac
+    case "$c_misight" in 0|1) : ;; *) c_misight=1 ;; esac
+    case "$c_wifi_scan_off" in 0|1) : ;; *) c_wifi_scan_off=0 ;; esac
+    case "$c_ble_scan_off" in 0|1) : ;; *) c_ble_scan_off=0 ;; esac
+    case "$c_mglru" in 0|1) : ;; *) c_mglru=0 ;; esac
+    is_uint_range "$c_sim_deb" 1 30 || c_sim_deb=3
+    is_uint_range "$c_wifi_deb" 3 60 || c_wifi_deb=10
+    is_uint_range "$c_mglru_ttl" 0 60000 || c_mglru_ttl=1000
 }
 
 cmd_status() {
@@ -350,10 +361,11 @@ cmd_status() {
     if [ -r /sys/kernel/mm/lru_gen/enabled ] && [ -w /sys/kernel/mm/lru_gen/enabled ]; then
         mglru_sup="true"
         mglru_en="$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null | tr -d ' \t\r\n')"
-        case "$mglru_en" in
-            ''|0|0x0|0x00|0x0000|n|N) mglru_act="false" ;;
-            *) mglru_act="true" ;;
-        esac
+        if is_mglru_enabled_val "$mglru_en"; then
+            mglru_act="true"
+        else
+            mglru_act="false"
+        fi
         [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && mglru_ttl="$(cat /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null | tr -d ' \t\r\n')"
     fi
 
@@ -545,6 +557,10 @@ cmd_bg_toggle() {
         fi
         printf '{"ok":true,"pkg":"%s","action":"restrict","applied":%s}\n' "$pkg" "$applied"
     elif [ "$act" = "restore" ]; then
+        if ! /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1; then
+            printf '{"ok":false,"pkg":"%s","action":"restore","error":"failed to restore appops (backup kept)"}\n' "$pkg"
+            return 1
+        fi
         if [ -f "$BG_LIST" ]; then
             awk -v target="$pkg" '
                 {
@@ -557,7 +573,6 @@ cmd_bg_toggle() {
             ' "$BG_LIST" > "$BG_LIST.tmp" && mv -f "$BG_LIST.tmp" "$BG_LIST"
             [ -s "$BG_LIST" ] || rm -f "$BG_LIST"
         fi
-        /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1 || true
         printf '{"ok":true,"pkg":"%s","action":"restore","applied":false}\n' "$pkg"
     else
         printf '{"ok":false,"error":"unknown action"}\n'
@@ -576,7 +591,7 @@ cmd_set_config() {
             esac
             ;;
         MGLRU_MIN_TTL_MS)
-            if ! is_uint "$val" || [ "$val" -gt 60000 ]; then
+            if ! is_uint_range "$val" 0 60000; then
                 printf '{"ok":false,"error":"MGLRU_MIN_TTL_MS must be 0..60000"}\n'
                 return 1
             fi
@@ -588,13 +603,13 @@ cmd_set_config() {
             esac
             ;;
         SIM_DEBOUNCE_SEC)
-            if ! is_uint "$val" || [ "$val" -lt 1 ] || [ "$val" -gt 30 ]; then
+            if ! is_uint_range "$val" 1 30; then
                 printf '{"ok":false,"error":"SIM_DEBOUNCE_SEC must be 1..30"}\n'
                 return 1
             fi
             ;;
         WIFI_4G_DEBOUNCE_SEC)
-            if ! is_uint "$val" || [ "$val" -lt 3 ] || [ "$val" -gt 60 ]; then
+            if ! is_uint_range "$val" 3 60; then
                 printf '{"ok":false,"error":"WIFI_4G_DEBOUNCE_SEC must be 3..60"}\n'
                 return 1
             fi
