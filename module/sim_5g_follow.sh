@@ -82,7 +82,7 @@ restore_smart_dual_sim() {
         _k="$(printf '%s' "$_k" | tr -d ' \t\r\n')"
         _v="$(printf '%s' "$_v" | tr -d ' \t\r\n')"
         [ -z "$_k" ] || [ -z "$_v" ] && continue
-        if cmd settings put global "$_k" "$_v" >/dev/null 2>&1; then
+        if cmd settings put global "$_k" "$_v" </dev/null >/dev/null 2>&1; then
             log_msg "[restore] smart_dual_sim: global.$_k -> $_v"
         else
             log_msg "[restore-fail] smart_dual_sim: global.$_k -> $_v failed; backup kept"

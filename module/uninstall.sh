@@ -109,6 +109,7 @@ restore_telemetry() {
     write_or_remove_state "$_f" "$_keep"
 }
 
+# 下列文件循环只让 read 读取备份，避免 Binder 将私有文件的 stdin 传给系统服务。
 restore_radio_scan() {
     _f="$STATEDIR/radio_scan.state"
     [ -f "$_f" ] || return 0
@@ -118,12 +119,12 @@ restore_radio_scan() {
         v="$(printf '%s' "$v" | tr -d ' \t\r\n')"
         [ -z "$k" ] && continue
         if [ "$v" = "__UNSET__" ]; then
-            if ! cmd settings delete global "$k" >/dev/null 2>&1; then
+            if ! cmd settings delete global "$k" </dev/null >/dev/null 2>&1; then
                 _keep="${_keep}${k}=${v}
 "
             fi
         elif [ -n "$v" ]; then
-            if ! cmd settings put global "$k" "$v" >/dev/null 2>&1; then
+            if ! cmd settings put global "$k" "$v" </dev/null >/dev/null 2>&1; then
                 _keep="${_keep}${k}=${v}
 "
             fi
@@ -172,8 +173,8 @@ restore_appops_bg() {
         p="$(printf '%s' "$p" | tr -d ' \t\r\n')"
         m="$(printf '%s' "$m" | tr -d ' \t\r\n')"
         [ -z "$p" ] || [ -z "$m" ] && continue
-        if ! cmd appops set "$p" RUN_ANY_IN_BACKGROUND "$m" >/dev/null 2>&1; then
-            if ! is_pkg_confirmed_uninstalled "$p"; then
+        if ! cmd appops set "$p" RUN_ANY_IN_BACKGROUND "$m" </dev/null >/dev/null 2>&1; then
+            if ! is_pkg_confirmed_uninstalled "$p" </dev/null; then
                 _keep="${_keep}${p}=${m}
 "
             fi
@@ -222,7 +223,7 @@ restore_smart() {
         k="$(printf '%s' "$k" | tr -d ' \t\r\n')"
         v="$(printf '%s' "$v" | tr -d ' \t\r\n')"
         [ -z "$k" ] || [ -z "$v" ] && continue
-        if ! cmd settings put global "$k" "$v" >/dev/null 2>&1; then
+        if ! cmd settings put global "$k" "$v" </dev/null >/dev/null 2>&1; then
             _keep="${_keep}${k}=${v}
 "
         fi

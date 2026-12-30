@@ -152,8 +152,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.3.2',
-        versionCode: 232,
+        version: 'v2.3.3',
+        versionCode: 233,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -437,7 +437,7 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.3.2';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.3.3';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';

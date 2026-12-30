@@ -67,8 +67,8 @@ list_bg_pkgs() {
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.3.2"
-    vcode="232"
+    ver="v2.3.3"
+    vcode="233"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do

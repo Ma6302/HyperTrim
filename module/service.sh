@@ -40,7 +40,7 @@ trim_once() {
         case "$wl_padded" in
             *"
 user,${pkg},"*)
-                if dumpsys deviceidle whitelist "-$pkg" >/dev/null 2>&1; then
+                if dumpsys deviceidle whitelist "-$pkg" </dev/null >/dev/null 2>&1; then
                     log_line "$LOG" "[$tag] removed $pkg"
                     removed=$((removed + 1))
                 else
@@ -146,7 +146,8 @@ sync_bg_restrict() {
                 pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
                 [ -z "$pkg" ] && continue
                 is_protected_pkg "$pkg" && continue
-                apply_bg_restrict_pkg "$pkg" "$_tag" || _rc=1
+                # 不让 cmd / pm 把私有清单作为 stdin 交给 system_server（SELinux 拒读）。
+                apply_bg_restrict_pkg "$pkg" "$_tag" </dev/null || _rc=1
             done < "$BG_LIST"
         fi
 
