@@ -23,7 +23,7 @@
     <header class="topbar">
       <div class="topbar-title-group">
         <h1 class="brand-title">HyperTrim</h1>
-        <span class="version-pill mono" id="header-version">v2.3.1</span>
+        <span class="version-pill mono" id="header-version">v2.3.2</span>
         <span class="preview-pill" id="preview-badge" hidden>预览模式</span>
       </div>
       <button type="button" class="icon-btn" id="btn-refresh" aria-label="刷新状态">
@@ -110,7 +110,7 @@
 
         <div class="action-bar">
           <button type="button" class="btn btn-primary" id="btn-sync-now">立即全量同步</button>
-          <button type="button" class="btn btn-secondary" id="btn-restore-sim-ov">恢复双卡 5G</button>
+          <button type="button" class="btn btn-secondary" id="btn-restore-sim-ov">恢复双卡设置</button>
         </div>
       </section>
 
@@ -172,7 +172,7 @@
             <button type="button" class="filter-pill" data-bg-filter="third">第三方 <span class="pill-cnt mono" id="bg-cnt-third">0</span></button>
           </div>
 
-          <p class="helper-note">独立控制 AppOps 后台运行限制（不冻结、前台秒开，仅禁后台偷跑），取消或卸载 100% 还原。</p>
+          <p class="helper-note">独立控制 AppOps 后台运行限制，不冻结应用。取消限制或卸载时按备份恢复。</p>
 
           <div class="group-list app-list" id="bg-app-list">
             <div class="empty-inline">正在加载应用列表...</div>
@@ -241,10 +241,11 @@
 
             <div class="setting-col">
               <div class="row-copy">
-                <div class="row-label">原始掩码备份</div>
+                <div class="row-label">网络掩码备份</div>
                 <div class="row-sub mono" id="tuning-orig-masks">等待读取...</div>
+                <div class="row-sub">无备份的项会跳过。旧版备份可能已强制开启 5G 位，恢复后请核对。</div>
               </div>
-              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-sim-tuning">恢复双卡 5G 与智能双卡原值</button>
+              <button type="button" class="btn btn-secondary btn-compact" id="btn-restore-sim-tuning">按备份恢复双卡与智能双卡设置</button>
             </div>
           </div>
         </div>
@@ -271,7 +272,7 @@
             <label class="setting-row">
               <div class="row-copy">
                 <div class="row-label">应用后台限制（AppOps）</div>
-                <div class="row-sub">独立生效「应用 → 后台限制」勾选清单，不影响 Doze；关闭立即还原原值</div>
+                <div class="row-sub">独立生效「应用 → 后台限制」勾选清单，不影响 Doze；关闭时按备份恢复</div>
               </div>
               <input type="checkbox" switch role="switch" class="toggle" data-conf="BG_RESTRICT">
             </label>
@@ -360,7 +361,7 @@
             <div class="metric-row">
               <div class="row-copy">
                 <div class="row-label">当前版本</div>
-                <div class="row-sub mono" id="about-version">v2.3.1 (231)</div>
+                <div class="row-sub mono" id="about-version">v2.3.2 (232)</div>
               </div>
               <span class="status-badge" id="about-update-badge">未检查</span>
             </div>

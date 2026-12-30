@@ -152,8 +152,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.3.1',
-        versionCode: 231,
+        version: 'v2.3.2',
+        versionCode: 232,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -316,7 +316,11 @@
     const out = res.stdout.trim();
     if (!out) throw new Error(res.stderr.trim() || `命令执行失败 (${res.errno})`);
     const data = JSON.parse(out);
-    if (data && data.ok === false) throw new Error(data.error || '操作失败');
+    if (data && data.ok === false) {
+      const err = new Error(data.error || '操作失败');
+      err.configSaved = data.configSaved === true;
+      throw err;
+    }
     return data;
   }
 
@@ -433,7 +437,7 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.3.1';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.3.2';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
@@ -506,7 +510,7 @@
         if (s.orig && s.orig !== s.mask) {
           const origMeta = document.createElement('span');
           origMeta.className = 'sim-orig';
-          origMeta.textContent = `(原 ${s.orig})`;
+          origMeta.textContent = `(备份 ${s.orig})`;
           sub.appendChild(origMeta);
         }
 
@@ -557,7 +561,11 @@
     const bgInfo = st.bg || { enabled: Number(st.config?.BG_RESTRICT) === 1, listCount: 0, activeCount: 0 };
     const bgBadge = document.getElementById('ov-bg-badge');
     const bgSub = document.getElementById('ov-bg-sub');
-    if (!bgInfo.enabled) {
+    if (!bgInfo.enabled && bgInfo.activeCount > 0) {
+      bgSub.textContent = `总开关已关，仍有 ${bgInfo.activeCount} 项 AppOps 备份待恢复`;
+      bgBadge.textContent = '待恢复';
+      bgBadge.className = 'status-badge is-warn';
+    } else if (!bgInfo.enabled) {
       bgSub.textContent = bgInfo.listCount > 0
         ? `总开关已关（已保留 ${bgInfo.listCount} 项勾选）`
         : '总开关已关闭（AppOps 独立管控）';
@@ -1059,7 +1067,7 @@
         ts.textContent = m[1].slice(5); // MM-DD HH:MM:SS
         const body = document.createElement('span');
         body.className = 'log-body';
-        if (/FAILED|ERROR/i.test(m[2])) body.classList.add('is-err');
+        if (/FAILED|ERROR|-fail\b/i.test(m[2])) body.classList.add('is-err');
         else if (/removed|DATA->5G|STANDBY->4G|IDLE->4G|ctl\.stop|restore|mglru:/i.test(m[2])) body.classList.add('is-ok');
         body.textContent = m[2];
         row.append(ts, body);
@@ -1075,6 +1083,17 @@
   // --- Data Loaders ---
   async function loadStatus() {
     applyStatus(await apiCall(['status']));
+  }
+
+  async function reportConfigError(err, action, key) {
+    const message = err.configSaved ? `配置已保存，但${err.message}` : `${action}失败：${err.message}`;
+    try {
+      await loadStatus();
+      if (key === 'BG_RESTRICT' && state.bg) await loadBg();
+      showToast(message);
+    } catch (_) {
+      showToast(`${message}；状态刷新失败`);
+    }
   }
 
   async function loadDoze() {
@@ -1173,17 +1192,17 @@
 
   async function handleRestoreSim() {
     const ok = await confirmAction(
-      '恢复双卡 5G 与智能双卡原值？',
-      '将关闭 5G 自动跟随与智能双卡联动，把双卡恢复至原始 5G 掩码并还原系统智能双卡开关。',
-      '恢复原值'
+      '按备份恢复双卡设置？',
+      '将关闭 5G 自动跟随和智能双卡联动，按备份恢复网络掩码与智能双卡设置，无记录的项会跳过。旧版备份可能已强制开启 5G 位，恢复后请核对系统设置。',
+      '按备份恢复'
     );
     if (!ok) return;
     try {
       const st = await apiCall(['restore-sim']);
       applyStatus(st);
-      showToast('已恢复双卡 5G 与智能双卡原值');
+      showToast('双卡设置已按备份处理，无记录的项已跳过');
     } catch (err) {
-      showToast(`恢复失败：${err.message}`);
+      await reportConfigError(err, '恢复');
     }
   }
 
@@ -1202,7 +1221,7 @@
       applyStatus(st);
       showToast('已恢复采集、扫描与 MGLRU 原值');
     } catch (err) {
-      showToast(`恢复失败：${err.message}`);
+      await reportConfigError(err, '恢复');
     }
   });
 
@@ -1263,8 +1282,9 @@
           }
           showToast('已即时生效');
         } catch (err) {
-          input.checked = !input.checked;
-          showToast(`保存失败：${err.message}`);
+          // 若刷新也失败，保留已写入的值或最近一次确认的配置，不盲目反转。
+          input.checked = err.configSaved ? val === '1' : Number(state.status?.config?.[key]) === 1;
+          await reportConfigError(err, '保存', key);
         }
       });
     });

@@ -98,9 +98,14 @@ apply_bg_restrict_pkg() {
         return 0
     fi
     if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then
-        save_appops_once "$_pkg" "$_cur"
+        save_appops_once "$_pkg" "$_cur" || return 1
         log_line "$LOG" "[$_tag] bg-restrict $_pkg ($_cur -> ignore)"
+        return 0
     fi
+    # 仅失败时检查包是否已卸载；保留勾选，重装后仍可生效。
+    is_pkg_confirmed_uninstalled "$_pkg" && return 0
+    log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (target=ignore)"
+    return 1
 }
 
 is_pkg_confirmed_uninstalled() {
@@ -141,7 +146,7 @@ sync_bg_restrict() {
                 pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
                 [ -z "$pkg" ] && continue
                 is_protected_pkg "$pkg" && continue
-                apply_bg_restrict_pkg "$pkg" "$_tag"
+                apply_bg_restrict_pkg "$pkg" "$_tag" || _rc=1
             done < "$BG_LIST"
         fi
 

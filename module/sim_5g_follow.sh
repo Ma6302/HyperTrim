@@ -2,6 +2,7 @@
 # 上网卡 5G 跟随 + 智能双卡无损联动 + 闲时/Wi-Fi 双卡 4G (零轮询事件驱动)
 MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 . "$MODDIR/common.sh"
+. "$MODDIR/sim_restore.sh" || exit 1
 
 STATE="$STATEDIR/sim_masks.state"
 SMART_STATE="$STATEDIR/smart_dual_sim.state"
@@ -14,15 +15,6 @@ SMART_KEYS="smart_dual_sim dual_mobile_data application_dual_mobile_data vice_sl
 
 log_msg() {
     log_line "$LOG" "$@"
-}
-
-dec_to_bin() {
-    awk -v n="$1" 'BEGIN{
-        if (n <= 0) { print "0"; exit }
-        b=""
-        while (n > 0) { b = (n % 2) b; n = int(n / 2) }
-        print b
-    }'
 }
 
 set_nr() {
@@ -44,11 +36,24 @@ get_saved_val() {
 save_orig_mask() {
     _sid="$1"
     _mask="$2"
-    _full="$(set_nr "$_mask" 1)"
+    valid_sim_mask "$_mask" || return 1
     ensure_dirs
-    touch "$STATE"
-    grep -qE "^${_sid}=" "$STATE" 2>/dev/null && return 0
-    echo "${_sid}=${_full}" >> "$STATE"
+    _existing=""
+    if [ -f "$STATE" ]; then
+        _existing="$(cat "$STATE")" || return 1
+        while IFS= read -r _entry; do
+            case "$_entry" in
+                "$_sid="*) valid_sim_mask "${_entry#*=}"; return $? ;;
+            esac
+        done <<EOF
+$_existing
+EOF
+    fi
+    # 原子追加；旧文件即使缺少末尾换行，也不能与新订阅拼成同一行。
+    {
+        if [ -n "$_existing" ]; then printf '%s\n' "$_existing" || return 1; fi
+        printf '%s=%s\n' "$_sid" "$_mask"
+    } > "$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"
 }
 
 apply_smart_dual_sim() {
@@ -107,34 +112,6 @@ is_wifi_connected() {
             exit
         }
         END { if (!found) print 0 }
-    '
-}
-
-read_active_sims() {
-    dumpsys isub 2>/dev/null | awk '
-        /SubscriptionInfoInternal:/ {
-            id=""; slot=""; enabled=""; mask=""; name=""
-            if (match($0, /id=[0-9]+/)) id=substr($0, RSTART+3, RLENGTH-3)
-            if (match($0, /simSlotIndex=[0-9]+/)) slot=substr($0, RSTART+13, RLENGTH-13)
-            if (match($0, /areUiccApplicationsEnabled=[0-9]+/)) enabled=substr($0, RSTART+27, RLENGTH-27)
-            if (match($0, /allowedNetworkTypesForReasons=[^ ]+/)) {
-                reasons=substr($0, RSTART+30, RLENGTH-30)
-                if (match(reasons, /(^|,)user=[0-9]+/)) {
-                    um=substr(reasons, RSTART, RLENGTH)
-                    sub(/^,?user=/, "", um)
-                    mask=um
-                }
-            }
-            if (match($0, /displayName=.* carrierName=/)) {
-                name=substr($0, RSTART+12, RLENGTH-25)
-            } else if (match($0, /displayName=[^ ]+/)) {
-                name=substr($0, RSTART+12, RLENGTH-12)
-            }
-            if (id != "" && slot != "" && enabled != "0" && mask != "" && !(id in seen)) {
-                seen[id]=1
-                print id "|" slot "|" mask "|" name
-            }
-        }
     '
 }
 
@@ -240,9 +217,14 @@ EOF
         [ -z "$sid" ] && continue
         orig="$(get_saved_val "$STATE" "$sid")"
         if [ -z "$orig" ]; then
-            save_orig_mask "$sid" "$cur_mask"
-            orig="$(set_nr "$cur_mask" 1)"
+            if ! save_orig_mask "$sid" "$cur_mask"; then
+                log_msg "[$reason] backup failed sub=$sid; skipping modem change"
+                failed=1
+                continue
+            fi
+            orig="$cur_mask"
         fi
+        valid_sim_mask "$orig" || { failed=1; continue; }
 
         if [ "$both_4g" -eq 1 ]; then
             want_nr=0
@@ -286,27 +268,11 @@ EOF
 }
 
 restore_all() {
-    sims="$(read_active_sims)"
-    if [ -n "$sims" ]; then
-        while IFS='|' read -r sid slot cur_mask name; do
-            [ -z "$sid" ] && continue
-            orig="$(get_saved_val "$STATE" "$sid")"
-            [ -z "$orig" ] && orig="$(set_nr "$cur_mask" 1)"
-            target="$(set_nr "$orig" 1)"
-            if [ "$cur_mask" != "$target" ]; then
-                bin="$(dec_to_bin "$target")"
-                if cmd phone set-allowed-network-types-for-users -s "$slot" "$bin" >/dev/null 2>&1; then
-                    log_msg "[restore] slot=$slot sub=$sid ($name) mask $cur_mask -> $target"
-                else
-                    log_msg "[restore] FAILED slot=$slot sub=$sid ($name) target=$target"
-                fi
-            fi
-        done <<EOF
-$sims
-EOF
-    fi
-    restore_smart_dual_sim
+    _restore_rc=0
+    restore_sims_once || _restore_rc=1
+    restore_smart_dual_sim || _restore_rc=1
     rm -f "$LAST_STATE" "$DIRTY"
+    return "$_restore_rc"
 }
 
 run_with_lock() {

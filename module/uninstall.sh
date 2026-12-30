@@ -28,9 +28,9 @@ pkill -f "hyper_trim/telemetry.sh --misight-worker" 2>/dev/null || true
 rm -rf "$RUNDIR" /dev/.pudding_doze_trim /dev/.pudding_sim_lock /dev/.pudding_sim_dirty /dev/.pudding_sim_state
 
 # 3. 自包含无损恢复逻辑（不依赖已删除的 $MODDIR；每项确认还原成功后删除对应备份，全部成功后移除 $STATEDIR）
-RESTORE_BODY="$(cat <<'__HYPER_TRIM_RESTORE_EOF__'
+RESTORE_BODY="$(cat "$MODDIR/sim_restore.sh")
+$(cat <<'__HYPER_TRIM_RESTORE_EOF__'
 STATEDIR="$1"
-NR_BIT=524288
 
 wait_boot() {
     i=0
@@ -135,7 +135,7 @@ restore_radio_scan() {
 restore_mglru() {
     _f="$STATEDIR/mglru.state"
     [ -f "$_f" ] || return 0
-    [ -e /sys/kernel/mm/lru_gen/enabled ] || { rm -f "$_f"; return 0; }
+    [ -e /sys/kernel/mm/lru_gen/enabled ] || return 1
     orig_en="$(grep -E '^orig_enabled=' "$_f" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
     orig_ttl="$(grep -E '^orig_min_ttl_ms=' "$_f" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
     _ok=1
@@ -153,7 +153,7 @@ restore_mglru() {
             _ok=0
         fi
     fi
-    if [ -n "$orig_ttl" ] && [ -e /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
+    if [ -n "$orig_ttl" ]; then
         if [ -w /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
             printf '%s\n' "$orig_ttl" > /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null || _ok=0
         else
@@ -230,58 +230,6 @@ restore_smart() {
     write_or_remove_state "$_f" "$_keep"
 }
 
-restore_sims_once() {
-    _f="$STATEDIR/sim_masks.state"
-    _saved_masks=""
-    [ -f "$_f" ] && _saved_masks="$(cat "$_f" 2>/dev/null | tr -d '\r')"
-    sims="$(dumpsys isub 2>/dev/null | awk '
-        /SubscriptionInfoInternal:/ {
-            id=""; slot=""; enabled=""; mask=""
-            if (match($0, /id=[0-9]+/)) id=substr($0, RSTART+3, RLENGTH-3)
-            if (match($0, /simSlotIndex=[0-9]+/)) slot=substr($0, RSTART+13, RLENGTH-13)
-            if (match($0, /areUiccApplicationsEnabled=[0-9]+/)) enabled=substr($0, RSTART+27, RLENGTH-27)
-            if (match($0, /allowedNetworkTypesForReasons=[^ ]+/)) {
-                reasons=substr($0, RSTART+30, RLENGTH-30)
-                if (match(reasons, /(^|,)user=[0-9]+/)) {
-                    um=substr(reasons, RSTART, RLENGTH)
-                    sub(/^,?user=/, "", um)
-                    mask=um
-                }
-            }
-            if (id != "" && slot != "" && enabled != "0" && mask != "" && !(id in seen)) {
-                seen[id]=1
-                print id "|" slot "|" mask
-            }
-        }
-    ')"
-    [ -z "$sims" ] && return 1
-
-    failed=0
-    while IFS='|' read -r sid slot cur_mask; do
-        [ -z "$sid" ] && continue
-        orig="$(printf '%s\n' "$_saved_masks" | grep -E "^${sid}=" | tail -n 1 | cut -d= -f2- | tr -d ' \t\r\n')"
-        [ -z "$orig" ] && orig="$cur_mask"
-        target="$(awk -v n="$orig" -v bit="$NR_BIT" 'BEGIN{
-            cur = int(n / bit) % 2
-            if (cur == 0) print n + bit
-            else print n
-        }')"
-        if [ "$cur_mask" != "$target" ]; then
-            bin="$(awk -v n="$target" 'BEGIN{
-                if (n <= 0) { print "0"; exit }
-                b=""
-                while (n > 0) { b = (n % 2) b; n = int(n / 2) }
-                print b
-            }')"
-            cmd phone set-allowed-network-types-for-users -s "$slot" "$bin" >/dev/null 2>&1 || failed=1
-        fi
-    done <<EOF
-$sims
-EOF
-    [ "$failed" -eq 0 ] && rm -f "$_f"
-    return "$failed"
-}
-
 cleanup_state_dir() {
     [ -d "$STATEDIR" ] || return 0
     rm -rf "$STATEDIR/logs" "$STATEDIR/doze_seen.list" "$STATEDIR/bg_restrict.list"
@@ -298,7 +246,9 @@ restore_mglru
 restore_appops_bg
 restore_doze_pkgs
 restore_smart
-if wait_isub; then
+if [ ! -s "$STATEDIR/sim_masks.state" ]; then
+    rm -f "$STATEDIR/sim_masks.state"
+elif wait_isub; then
     restore_sims_once || { sleep 8; restore_sims_once || true; }
 fi
 cleanup_state_dir

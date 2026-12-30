@@ -92,58 +92,67 @@ restore_one_prop() {
     fi
 }
 
+apply_tele_prop() {
+    save_prop_orig "$1" "$2" "$3" || return 1
+    _cur="$(getprop "$1" 2>/dev/null | tr -d ' \t\r\n')"
+    [ "$_cur" = "$3" ] && return 0
+    if ! setprop "$1" "$3" >/dev/null 2>&1; then
+        log_msg "[apply-fail] $1 -> $3"
+        return 1
+    fi
+    log_msg "[$_reason] $1 ${_cur:-unset} -> $3"
+    return 0
+}
+
 apply_perfetto() {
     _reason="$1"
     if [ "$(get_conf STOP_PERFETTO 1)" = "1" ]; then
-        save_prop_orig "persist.traced.enable" "1" "0"
-        _cur="$(getprop persist.traced.enable 2>/dev/null | tr -d ' \t\r\n')"
-        if [ "$_cur" != "0" ]; then
-            if setprop persist.traced.enable 0 >/dev/null 2>&1; then
-                log_msg "[$_reason] perfetto: persist.traced.enable ${_cur:-unset} -> 0"
-            fi
-        fi
+        apply_tele_prop persist.traced.enable 1 0
     else
         restore_one_prop "persist.traced.enable"
     fi
 }
 
+restore_misight() {
+    [ -f "$TELE_STATE" ] || return 0
+    _ms_rc=0
+    # 服务重启成功后标记会清除，剩余的属性备份仍需独立重试。
+    restore_one_prop "persist.log.tag.misight" || _ms_rc=1
+    restore_one_prop "persist.sys.perfdebug.monitor.enable" || _ms_rc=1
+    restore_one_prop "persist.sys.misight.detectswtich" || _ms_rc=1
+    if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
+        if ! has_misight; then
+            del_saved "MISIGHT_STOPPED"
+        elif setprop ctl.start misight >/dev/null 2>&1; then
+            del_saved "MISIGHT_STOPPED"
+            log_msg "[restore] misight: ctl.start issued"
+        else
+            log_msg "[restore-fail] misight: ctl.start failed; backup kept"
+            _ms_rc=1
+        fi
+    fi
+    return "$_ms_rc"
+}
+
 apply_misight() {
     _reason="$1"
-    has_misight || return 0
     if [ "$(get_conf STOP_MISIGHT 1)" = "1" ]; then
-        save_prop_orig "persist.sys.misight.detectswtich" "1" "0"
-        save_prop_orig "persist.sys.perfdebug.monitor.enable" "1" "0"
-        save_prop_orig "persist.log.tag.misight" "I" "W"
-        set_saved_once "MISIGHT_STOPPED" "1"
-
-        _c1="$(getprop persist.sys.misight.detectswtich 2>/dev/null | tr -d ' \t\r\n')"
-        [ "$_c1" != "0" ] && setprop persist.sys.misight.detectswtich 0 >/dev/null 2>&1 && log_msg "[$_reason] misight: detectswtich $_c1 -> 0"
-
-        _c2="$(getprop persist.sys.perfdebug.monitor.enable 2>/dev/null | tr -d ' \t\r\n')"
-        [ "$_c2" != "0" ] && setprop persist.sys.perfdebug.monitor.enable 0 >/dev/null 2>&1 && log_msg "[$_reason] misight: perfdebug.monitor $_c2 -> 0"
-
-        _c3="$(getprop persist.log.tag.misight 2>/dev/null | tr -d ' \t\r\n')"
-        [ "$_c3" != "W" ] && setprop persist.log.tag.misight W >/dev/null 2>&1 && log_msg "[$_reason] misight: log.tag $_c3 -> W"
-
+        has_misight || return 0
+        _ms_rc=0
+        apply_tele_prop persist.sys.misight.detectswtich 1 0 || _ms_rc=1
+        apply_tele_prop persist.sys.perfdebug.monitor.enable 1 0 || _ms_rc=1
+        apply_tele_prop persist.log.tag.misight I W || _ms_rc=1
+        set_saved_once MISIGHT_STOPPED 1 || return 1
         if pidof misight >/dev/null 2>&1; then
-            setprop ctl.stop misight >/dev/null 2>&1 || true
+            if ! setprop ctl.stop misight >/dev/null 2>&1; then
+                log_msg "[apply-fail] misight: ctl.stop"
+                return 1
+            fi
             log_msg "[$_reason] misight: ctl.stop issued"
         fi
+        return "$_ms_rc"
     else
-        if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
-            _ms_rc=0
-            restore_one_prop "persist.log.tag.misight" || _ms_rc=1
-            restore_one_prop "persist.sys.perfdebug.monitor.enable" || _ms_rc=1
-            restore_one_prop "persist.sys.misight.detectswtich" || _ms_rc=1
-            if setprop ctl.start misight >/dev/null 2>&1; then
-                del_saved "MISIGHT_STOPPED"
-                log_msg "[restore] misight: ctl.start issued"
-            else
-                log_msg "[restore-fail] misight: ctl.start failed; backup kept"
-                _ms_rc=1
-            fi
-            return "$_ms_rc"
-        fi
+        restore_misight
     fi
 }
 
@@ -212,6 +221,7 @@ apply_radio_scan() {
     _reason="${1:-run}"
     [ -f "$MODDIR/disable" ] && return 0
     ensure_dirs
+    _scan_rc=0
 
     if [ "$(get_conf DISABLE_WIFI_SCAN 0)" = "1" ]; then
         save_setting_orig "wifi_scan_always_enabled" "1" "0"
@@ -222,7 +232,7 @@ apply_radio_scan() {
             fi
         fi
     else
-        restore_one_setting "wifi_scan_always_enabled"
+        restore_one_setting "wifi_scan_always_enabled" || _scan_rc=1
     fi
 
     if [ "$(get_conf DISABLE_BLE_SCAN 0)" = "1" ]; then
@@ -234,8 +244,9 @@ apply_radio_scan() {
             fi
         fi
     else
-        restore_one_setting "ble_scan_always_enabled"
+        restore_one_setting "ble_scan_always_enabled" || _scan_rc=1
     fi
+    return "$_scan_rc"
 }
 
 get_mglru_saved() {
@@ -255,7 +266,6 @@ set_mglru_saved_once() {
 
 restore_mglru() {
     [ -f "$MGLRU_STATE" ] || return 0
-    [ -e "$MGLRU_ENABLED_NODE" ] || { rm -f "$MGLRU_STATE"; return 0; }
 
     _orig_en="$(get_mglru_saved orig_enabled)"
     _orig_ttl="$(get_mglru_saved orig_min_ttl_ms)"
@@ -272,7 +282,7 @@ restore_mglru() {
             _ok=0
         fi
     fi
-    if [ -n "$_orig_ttl" ] && [ -e "$MGLRU_TTL_NODE" ]; then
+    if [ -n "$_orig_ttl" ]; then
         if [ -w "$MGLRU_TTL_NODE" ]; then
             printf '%s\n' "$_orig_ttl" > "$MGLRU_TTL_NODE" 2>/dev/null || _ok=0
         else
@@ -294,10 +304,10 @@ restore_mglru() {
 apply_mglru() {
     _reason="${1:-run}"
     [ -f "$MODDIR/disable" ] && return 0
-    has_mglru || return 0
     ensure_dirs
 
     if [ "$(get_conf ENABLE_MGLRU 0)" = "1" ]; then
+        has_mglru || return 0
         _cur_en="$(cat "$MGLRU_ENABLED_NODE" 2>/dev/null | tr -d ' \t\r\n')"
         _cur_ttl=""
         [ -r "$MGLRU_TTL_NODE" ] && _cur_ttl="$(cat "$MGLRU_TTL_NODE" 2>/dev/null | tr -d ' \t\r\n')"
@@ -334,28 +344,19 @@ apply_all() {
     _reason="${1:-run}"
     [ -f "$MODDIR/disable" ] && return 0
     ensure_dirs
-    apply_perfetto "$_reason"
-    apply_misight "$_reason"
-    apply_radio_scan "$_reason"
-    apply_mglru "$_reason"
+    _apply_rc=0
+    apply_perfetto "$_reason" || _apply_rc=1
+    apply_misight "$_reason" || _apply_rc=1
+    apply_radio_scan "$_reason" || _apply_rc=1
+    apply_mglru "$_reason" || _apply_rc=1
+    return "$_apply_rc"
 }
 
 restore_all() {
     _rc=0
     if [ -f "$TELE_STATE" ]; then
         restore_one_prop "persist.traced.enable" || _rc=1
-        restore_one_prop "persist.log.tag.misight" || _rc=1
-        restore_one_prop "persist.sys.perfdebug.monitor.enable" || _rc=1
-        restore_one_prop "persist.sys.misight.detectswtich" || _rc=1
-        if [ "$(get_saved MISIGHT_STOPPED)" = "1" ]; then
-            if ! has_misight || setprop ctl.start misight >/dev/null 2>&1; then
-                del_saved "MISIGHT_STOPPED"
-                has_misight && log_msg "[restore] misight: ctl.start issued"
-            else
-                log_msg "[restore-fail] misight: ctl.start failed; backup kept"
-                _rc=1
-            fi
-        fi
+        restore_misight || _rc=1
     fi
     if [ -f "$SCAN_STATE" ]; then
         restore_one_setting "wifi_scan_always_enabled" || _rc=1
@@ -413,14 +414,19 @@ case "$1" in
     --apply|--now|--boot)
         run_with_lock --_apply "${2:-${1#--}}"
         ;;
-    --apply-scan)
-        run_with_lock --_apply-scan "${2:-manual}"
-        ;;
-    --apply-mglru)
-        run_with_lock --_apply-mglru "${2:-manual}"
+    --apply-perfetto|--apply-misight|--apply-scan|--apply-mglru)
+        run_with_lock "--_${1#--}" "${2:-manual}"
         ;;
     --_apply)
         apply_all "${2:-run}"
+        ;;
+    --_apply-perfetto|--_apply-misight)
+        [ -f "$MODDIR/disable" ] && exit 0
+        if [ "$1" = --_apply-perfetto ]; then
+            apply_perfetto "${2:-manual}"
+        else
+            apply_misight "${2:-manual}"
+        fi
         ;;
     --_apply-scan)
         apply_radio_scan "${2:-manual}"

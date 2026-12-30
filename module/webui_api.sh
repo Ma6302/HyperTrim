@@ -67,8 +67,8 @@ list_bg_pkgs() {
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.3.1"
-    vcode="231"
+    ver="v2.3.2"
+    vcode="232"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -580,6 +580,36 @@ cmd_bg_toggle() {
     fi
 }
 
+save_config() {
+    set_conf "$1" "$2" && return 0
+    printf '{"ok":false,"error":"无法写入配置：%s"}\n' "$1"
+    return 1
+}
+
+# 写入已成功，后续恢复失败不能冒充保存失败，也不能继续输出成功的 status。
+run_config_action() {
+    _value="$1"
+    shift
+    /system/bin/sh "$@" >/dev/null 2>&1 && return 0
+    if [ "$_value" = 0 ]; then
+        printf '{"ok":false,"configSaved":true,"error":"部分恢复失败，请查看日志后重试"}\n'
+    else
+        printf '{"ok":false,"configSaved":true,"error":"部分设置未生效，请查看日志"}\n'
+    fi
+    return 1
+}
+
+cmd_restore() {
+    _script="$1"
+    shift
+    for _setting in "$@"; do
+        save_config "$_setting" 0 || return 1
+    done
+    /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
+    run_config_action 0 "$MODDIR/$_script" --restore || return 1
+    cmd_status
+}
+
 cmd_set_config() {
     key="$1"
     val="$2"
@@ -620,9 +650,9 @@ cmd_set_config() {
             ;;
     esac
 
-    set_conf "$key" "$val"
+    save_config "$key" "$val" || return 1
 
-    # 精准增量同步：仅重启真正受影响的守护与子系统，关闭开关时即时还原原值
+    # 精准增量同步：仅重启真正受影响的守护与子系统，关闭时按备份恢复
     case "$key" in
         DOZE_TRIM)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
@@ -632,14 +662,14 @@ cmd_set_config() {
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
             ;;
         BG_RESTRICT)
-            /system/bin/sh "$MODDIR/service.sh" --sync-bg-restrict >/dev/null 2>&1 || true
+            run_config_action "$val" "$MODDIR/service.sh" --sync-bg-restrict || return 1
             ;;
         AUTO_5G_FOLLOW_DATA)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
             if [ "$val" = "1" ]; then
                 /system/bin/sh "$MODDIR/sim_5g_follow.sh" --now >/dev/null 2>&1 || true
             else
-                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore >/dev/null 2>&1 || true
+                run_config_action 0 "$MODDIR/sim_5g_follow.sh" --restore || return 1
             fi
             ;;
         IDLE_4G_MODE)
@@ -650,7 +680,7 @@ cmd_set_config() {
             if [ "$val" = "1" ]; then
                 /system/bin/sh "$MODDIR/sim_5g_follow.sh" --apply-smart manual >/dev/null 2>&1 || true
             else
-                /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore-smart >/dev/null 2>&1 || true
+                run_config_action 0 "$MODDIR/sim_5g_follow.sh" --restore-smart || return 1
             fi
             ;;
         SIM_DEBOUNCE_SEC|WIFI_4G_DEBOUNCE_SEC)
@@ -658,16 +688,19 @@ cmd_set_config() {
             :
             ;;
         STOP_PERFETTO)
-            /system/bin/sh "$MODDIR/telemetry.sh" --now >/dev/null 2>&1 || true
+            run_config_action "$val" "$MODDIR/telemetry.sh" --apply-perfetto || return 1
             ;;
         STOP_MISIGHT)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-            /system/bin/sh "$MODDIR/telemetry.sh" --now >/dev/null 2>&1 || true
+            run_config_action "$val" "$MODDIR/telemetry.sh" --apply-misight || return 1
             ;;
         DISABLE_WIFI_SCAN|DISABLE_BLE_SCAN)
-            /system/bin/sh "$MODDIR/telemetry.sh" --apply-scan manual >/dev/null 2>&1 || true
+            run_config_action "$val" "$MODDIR/telemetry.sh" --apply-scan manual || return 1
             ;;
-        ENABLE_MGLRU|MGLRU_MIN_TTL_MS)
+        ENABLE_MGLRU)
+            run_config_action "$val" "$MODDIR/telemetry.sh" --apply-mglru manual || return 1
+            ;;
+        MGLRU_MIN_TTL_MS)
             /system/bin/sh "$MODDIR/telemetry.sh" --apply-mglru manual >/dev/null 2>&1 || true
             ;;
     esac
@@ -712,21 +745,10 @@ case "$1" in
         cmd_status
         ;;
     restore-sim)
-        set_conf AUTO_5G_FOLLOW_DATA 0
-        set_conf DISABLE_SMART_DUAL_SIM 0
-        /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-        /system/bin/sh "$MODDIR/sim_5g_follow.sh" --restore >/dev/null 2>&1 || true
-        cmd_status
+        cmd_restore sim_5g_follow.sh AUTO_5G_FOLLOW_DATA DISABLE_SMART_DUAL_SIM
         ;;
     restore-telemetry)
-        set_conf STOP_PERFETTO 0
-        set_conf STOP_MISIGHT 0
-        set_conf DISABLE_WIFI_SCAN 0
-        set_conf DISABLE_BLE_SCAN 0
-        set_conf ENABLE_MGLRU 0
-        /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-        /system/bin/sh "$MODDIR/telemetry.sh" --restore >/dev/null 2>&1 || true
-        cmd_status
+        cmd_restore telemetry.sh STOP_PERFETTO STOP_MISIGHT DISABLE_WIFI_SCAN DISABLE_BLE_SCAN ENABLE_MGLRU
         ;;
     logs) cmd_logs "$2" ;;
     clear-logs) cmd_clear_logs "$2" ;;
