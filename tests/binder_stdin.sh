@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../module"
 MODDIR=$PWD
+source ./common.sh
 STATEDIR=$(mktemp -d)
 CONF=$STATEDIR/config.conf
 BG_LIST=$STATEDIR/bg_restrict.list

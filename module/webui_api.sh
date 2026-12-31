@@ -66,13 +66,14 @@ list_bg_pkgs() {
 }
 
 list_bg_ignored_pkgs() {
-    cmd appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore </dev/null 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$/d' | sort -u
+    _raw="$(cmd appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore </dev/null 2>/dev/null)" || return 1
+    printf '%s\n' "$_raw" | tr -d '\r' | sed '/^[[:space:]]*$/d' | sort -u
 }
 
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.3.4"
-    vcode="234"
+    ver="v2.3.5"
+    vcode="235"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -376,24 +377,32 @@ cmd_status() {
     bg_managed="$(list_bg_pkgs)"
     bg_list_cnt=0
     bg_restrict_cnt=0
+    bg_query_ok="true"
     if [ -n "$bg_managed" ]; then
         bg_list_cnt="$(printf '%s\n' "$bg_managed" | wc -l | tr -d ' \t\r\n')"
     fi
     if [ "$c_bg_restrict" = "1" ]; then
         if [ -n "$bg_managed" ]; then
-            # Android awk 不接受含真实换行的 -v 参数；空行分隔两份清单。
-            bg_restrict_cnt="$({ printf '%s\n\n' "$bg_managed"; list_bg_ignored_pkgs; } | awk '
-                !NF { reading_ignored=1; next }
-                !reading_ignored { wanted[$0]=1; next }
-                $0 in wanted { count++ }
-                END { print count+0 }
-            ')"
+            if _bg_ignored="$(list_bg_ignored_pkgs)"; then
+                # Android awk 不接受含真实换行的 -v 参数；空行分隔两份清单。
+                bg_restrict_cnt="$({ printf '%s\n\n' "$bg_managed"; printf '%s\n' "$_bg_ignored"; } | awk '
+                    !NF { reading_ignored=1; next }
+                    !reading_ignored { wanted[$0]=1; next }
+                    $0 in wanted { count++ }
+                    END { print count+0 }
+                ')"
+            else
+                bg_query_ok="false"
+                bg_restrict_cnt="null"
+            fi
         fi
     elif [ -f "$APPOPS_STATE" ]; then
         bg_restrict_cnt="$(grep -c '=' "$APPOPS_STATE" 2>/dev/null || true)"
     fi
     is_uint "$bg_list_cnt" || bg_list_cnt=0
-    is_uint "$bg_restrict_cnt" || bg_restrict_cnt=0
+    if [ "$bg_query_ok" = "true" ]; then
+        is_uint "$bg_restrict_cnt" || bg_restrict_cnt=0
+    fi
 
     # Health checks (read-only): fuse cooldown & core_ctl chmod a-w conflict detection
     now_ts="$(date +%s)"
@@ -440,8 +449,8 @@ cmd_status() {
         "$w_running" "$w_pid" "$w_rss" "$ww_running" "$ww_pid"
     printf '"doze":{"userCount":%s,"trimmedCount":%s,"pendingCount":%s,"systemCount":%s},' \
         "$wl_user_cnt" "$trimmed_cnt" "$pending_cnt" "$wl_sys_cnt"
-    printf '"bg":{"enabled":%s,"listCount":%s,"activeCount":%s},' \
-        "$([ "$c_bg_restrict" = "1" ] && echo true || echo false)" "$bg_list_cnt" "$bg_restrict_cnt"
+    printf '"bg":{"enabled":%s,"listCount":%s,"activeCount":%s,"queryOk":%s},' \
+        "$([ "$c_bg_restrict" = "1" ] && echo true || echo false)" "$bg_list_cnt" "$bg_restrict_cnt" "$bg_query_ok"
     printf '"sim":{"activeSub":"%s","prefSub":"%s","mobileData":"%s","airplane":"%s","wifiConnected":%s,"gsmNetworkType":"%s","idleBoth4g":%s,"slots":%s,"smartDual":%s},' \
         "$active_sub" "$pref_sub" "$md_val" "$ap_val" "$wifi_bool" "$(json_escape "$gsm_net")" "$idle_both_4g" "$slots_json" "$smart_json"
     printf '"telemetry":{"tracedRunning":%s,"tracedProp":"%s","misightSupported":%s,"misightRunning":%s,"misightProp":"%s","wifiScanAlways":"%s","bleScanAlways":"%s"},' \
@@ -486,16 +495,15 @@ cmd_doze_toggle() {
         return 1
     fi
 
-    ensure_dirs
     if [ "$act" = "trim" ]; then
         if ! list_trimmed_pkgs | grep -Fqx "$pkg"; then
-            printf '%s\n' "$pkg" >> "$CONF"
+            replace_state_file "$CONF" append_state_line "$CONF" "$pkg" || return 3
         fi
         dumpsys deviceidle whitelist "-$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] removed $pkg"
         printf '{"ok":true,"pkg":"%s","action":"trim"}\n' "$pkg"
     elif [ "$act" = "restore" ]; then
-        awk -v target="$pkg" '
+        replace_state_file "$CONF" awk -v target="$pkg" '
             {
                 raw=$0
                 sub(/#.*/, "", raw)
@@ -503,7 +511,7 @@ cmd_doze_toggle() {
                 if (raw == target) next
                 print $0
             }
-        ' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+        ' "$CONF" || return 3
         dumpsys deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true
         log_line "$LOGDIR/run.log" "[webui] restored $pkg"
         printf '{"ok":true,"pkg":"%s","action":"restore"}\n' "$pkg"
@@ -517,7 +525,12 @@ cmd_bg_list() {
     all_installed="$(pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\r')"
     third_party="$(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\r' | sort -u)"
     bg_managed="$(list_bg_pkgs)"
-    sys_ignored="$(list_bg_ignored_pkgs)"
+    bg_query_ok="true"
+    sys_ignored=""
+    if ! sys_ignored="$(list_bg_ignored_pkgs)"; then
+        bg_query_ok="false"
+        sys_ignored=""
+    fi
 
     # 候选应用：全部已安装第三方应用 + 已安装的 Doze 可管应用 + 已勾选的后台限制清单
     seen_installed=""
@@ -537,8 +550,8 @@ cmd_bg_list() {
     restricted_json="$(printf '%s\n' "$bg_managed" | sed '/^[[:space:]]*$/d' | emit_json_array_from_lines)"
     ignored_json="$(printf '%s\n' "$sys_ignored" | sed '/^[[:space:]]*$/d' | emit_json_array_from_lines)"
 
-    printf '{"ok":true,"apps":%s,"thirdParty":%s,"restricted":%s,"activeIgnored":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
-        "$apps_json" "$third_json" "$restricted_json" "$ignored_json"
+    printf '{"ok":true,"apps":%s,"thirdParty":%s,"restricted":%s,"activeIgnored":%s,"queryOk":%s,"protected":["com.dsharnessmobile.shell"]}\n' \
+        "$apps_json" "$third_json" "$restricted_json" "$ignored_json" "$bg_query_ok"
 }
 
 cmd_bg_toggle() {
@@ -560,45 +573,37 @@ cmd_bg_toggle() {
         return 1
     fi
 
-    ensure_dirs
     if [ "$act" = "restrict" ]; then
-        if ! list_bg_pkgs | grep -Fqx "$pkg"; then
-            if ! printf '%s\n' "$pkg" >> "$BG_LIST"; then
+        rc=0
+        /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || rc=$?
+        applied="false"
+        case "$rc" in
+            0) applied="true" ;;
+            2) : ;;
+            3)
                 printf '{"ok":false,"error":"无法保存后台限制勾选"}\n'
                 return 1
-            fi
-        fi
-        applied="false"
-        if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
-            rc=0
-            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || rc=$?
-            case "$rc" in
-                0) applied="true" ;;
-                2) : ;;
-                *)
-                    printf '{"ok":false,"configSaved":true,"error":"未能应用后台限制"}\n'
-                    return 1
-                    ;;
-            esac
-        fi
+                ;;
+            *)
+                printf '{"ok":false,"configSaved":true,"error":"未能应用后台限制"}\n'
+                return 1
+                ;;
+        esac
         printf '{"ok":true,"pkg":"%s","action":"restrict","applied":%s}\n' "$pkg" "$applied"
     elif [ "$act" = "restore" ]; then
-        if ! /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1; then
-            printf '{"ok":false,"pkg":"%s","action":"restore","error":"failed to restore appops (backup kept)"}\n' "$pkg"
-            return 1
-        fi
-        if [ -f "$BG_LIST" ]; then
-            awk -v target="$pkg" '
-                {
-                    raw=$0
-                    sub(/#.*/, "", raw)
-                    gsub(/[ \t\r\n]/, "", raw)
-                    if (raw == target) next
-                    print $0
-                }
-            ' "$BG_LIST" > "$BG_LIST.tmp" && mv -f "$BG_LIST.tmp" "$BG_LIST"
-            [ -s "$BG_LIST" ] || rm -f "$BG_LIST"
-        fi
+        rc=0
+        /system/bin/sh "$MODDIR/service.sh" --bg-restore "$pkg" >/dev/null 2>&1 || rc=$?
+        case "$rc" in
+            0) : ;;
+            3)
+                printf '{"ok":false,"pkg":"%s","action":"restore","error":"无法更新后台限制勾选"}\n' "$pkg"
+                return 1
+                ;;
+            *)
+                printf '{"ok":false,"pkg":"%s","action":"restore","error":"恢复后台权限失败，请查看日志后重试"}\n' "$pkg"
+                return 1
+                ;;
+        esac
         printf '{"ok":true,"pkg":"%s","action":"restore","applied":false}\n' "$pkg"
     else
         printf '{"ok":false,"error":"unknown action"}\n'
@@ -607,7 +612,11 @@ cmd_bg_toggle() {
 }
 
 save_config() {
-    set_conf "$1" "$2" && return 0
+    with_state_lock set_conf "$1" "$2" && return 0
+    config_write_failed "$1"
+}
+
+config_write_failed() {
     printf '{"ok":false,"error":"无法写入配置：%s"}\n' "$1"
     return 1
 }
@@ -617,7 +626,11 @@ run_config_action() {
     _value="$1"
     shift
     /system/bin/sh "$@" >/dev/null 2>&1 && return 0
-    if [ "$_value" = 0 ]; then
+    config_action_failed "$_value"
+}
+
+config_action_failed() {
+    if [ "$1" = 0 ]; then
         printf '{"ok":false,"configSaved":true,"error":"部分恢复失败，请查看日志后重试"}\n'
     else
         printf '{"ok":false,"configSaved":true,"error":"部分设置未生效，请查看日志"}\n'
@@ -632,7 +645,8 @@ cmd_restore() {
         save_config "$_setting" 0 || return 1
     done
     /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-    run_config_action 0 "$MODDIR/$_script" --restore || return 1
+    run_config_action 0 "$MODDIR/$_script" --restore || { update_module_desc; return 1; }
+    update_module_desc
     cmd_status
 }
 
@@ -676,6 +690,17 @@ cmd_set_config() {
             ;;
     esac
 
+    if [ "$key" = BG_RESTRICT ]; then
+        rc=0
+        /system/bin/sh "$MODDIR/service.sh" --sync-bg-restrict "$val" >/dev/null 2>&1 || rc=$?
+        case "$rc" in
+            0) cmd_status ;;
+            3) config_write_failed "$key" ;;
+            *) config_action_failed "$val" ;;
+        esac
+        return $?
+    fi
+
     save_config "$key" "$val" || return 1
 
     # 精准增量同步：仅重启真正受影响的守护与子系统，关闭时按备份恢复
@@ -686,9 +711,6 @@ cmd_set_config() {
             ;;
         DOZE_WATCH)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
-            ;;
-        BG_RESTRICT)
-            run_config_action "$val" "$MODDIR/service.sh" --sync-bg-restrict || return 1
             ;;
         AUTO_5G_FOLLOW_DATA)
             /system/bin/sh "$MODDIR/service.sh" --sync-watchers >/dev/null 2>&1 || true
@@ -732,6 +754,7 @@ cmd_set_config() {
     esac
 
     # 直接内联返回最新 status，省去前端二次 ksu.exec 往返
+    update_module_desc
     cmd_status
 }
 
@@ -762,7 +785,16 @@ cmd_clear_logs() {
 case "$1" in
     status) cmd_status ;;
     doze-list) cmd_doze_list ;;
-    doze-toggle) cmd_doze_toggle "$2" "$3" ;;
+    doze-toggle)
+        rc=0
+        with_state_lock cmd_doze_toggle "$2" "$3" || rc=$?
+        if [ "$rc" -eq 3 ]; then
+            printf '{"ok":false,"error":"无法更新 Doze 清单"}\n'
+        elif [ "$rc" -eq 0 ]; then
+            update_module_desc
+        fi
+        exit "$rc"
+        ;;
     bg-list) cmd_bg_list ;;
     bg-toggle) cmd_bg_toggle "$2" "$3" ;;
     set-config) cmd_set_config "$2" "$3" ;;

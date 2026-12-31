@@ -207,6 +207,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 
 .icon-btn:active {
@@ -228,6 +229,11 @@ body {
 
 .tab-panel[hidden] {
   display: none;
+}
+
+.tab-panel.is-entering,
+.subpanel.is-entering {
+  animation: panel-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Focal RF Instrument Panel */
@@ -519,11 +525,40 @@ body {
   font-weight: 600;
   cursor: pointer;
   text-align: center;
+  transition: transform 0.14s ease, opacity 0.14s ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.btn:active:not(:disabled),
+.btn-chip:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.step-btn:active {
+  transform: scale(0.97);
 }
 
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.btn.is-busy,
+.btn-chip.is-busy,
+.icon-btn.is-busy {
+  pointer-events: none;
+}
+
+.btn.is-busy::after,
+.btn-chip.is-busy::after,
+.icon-btn.is-busy::after {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-left: 7px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: control-spin 650ms linear infinite;
 }
 
 .btn-primary {
@@ -552,6 +587,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 
 .btn-chip-danger {
@@ -570,7 +606,7 @@ input[type="checkbox"][switch].toggle {
   border-radius: 999px;
   background: var(--border);
   cursor: pointer;
-  transition: background-color 0.16s ease;
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 input[type="checkbox"][switch].toggle::after {
@@ -583,7 +619,7 @@ input[type="checkbox"][switch].toggle::after {
   border-radius: 50%;
   background: #FFFFFF;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.16s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
 }
 
 input[type="checkbox"][switch].toggle:checked {
@@ -592,6 +628,10 @@ input[type="checkbox"][switch].toggle:checked {
 
 input[type="checkbox"][switch].toggle:checked::after {
   transform: translateX(20px);
+}
+
+input[type="checkbox"][switch].toggle:active:not(:disabled)::after {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 0 0 4px color-mix(in srgb, var(--sig-5g) 18%, transparent);
 }
 
 input[type="checkbox"][switch].toggle:disabled {
@@ -757,11 +797,29 @@ summary:focus-visible {
   align-items: center;
   gap: 11px;
   padding: 11px 14px;
-  transition: opacity 0.14s ease;
+  position: relative;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+  animation: list-row-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .app-row.is-busy {
   opacity: 0.62;
+}
+
+.app-row.is-busy .toggle {
+  opacity: 0;
+}
+
+.app-row.is-busy::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--sig-5g);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: control-spin 650ms linear infinite;
 }
 
 .app-avatar {
@@ -976,7 +1034,7 @@ summary:focus-visible {
   width: 48px;
   height: 28px;
   border-radius: 999px;
-  transition: background-color 0.16s ease;
+  transition: background-color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-item.is-active {
@@ -985,6 +1043,7 @@ summary:focus-visible {
 
 .nav-item.is-active .nav-pill-wrap {
   background: var(--sig-5g-bg);
+  transform: scale(1.04);
 }
 
 /* Native Modal Dialog */
@@ -998,6 +1057,10 @@ dialog.modal-dialog {
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
 }
 
+dialog.modal-dialog[open] {
+  animation: dialog-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 dialog:modal {
   overscroll-behavior: contain;
 }
@@ -1006,6 +1069,7 @@ dialog::backdrop {
   background: rgba(10, 14, 22, 0.56);
   overflow: hidden;
   overscroll-behavior: contain;
+  animation: backdrop-enter 180ms ease-out both;
 }
 
 .dialog-title {
@@ -1054,14 +1118,75 @@ dialog::backdrop {
   transform: translate(-50%, 0);
 }
 
+@keyframes panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes list-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes control-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .main-scroll,
+  .btn,
+  .btn-chip,
+  .icon-btn,
+  .step-btn,
   input[type="checkbox"][switch].toggle,
   input[type="checkbox"][switch].toggle::after,
   .seg-btn,
   .nav-pill-wrap,
   .app-row,
-  .toast {
+  .toast,
+  .tab-panel.is-entering,
+  .subpanel.is-entering,
+  dialog.modal-dialog[open],
+  dialog::backdrop,
+  .btn.is-busy::after,
+  .btn-chip.is-busy::after,
+  .icon-btn.is-busy::after,
+  .app-row.is-busy::after {
     transition: none;
+    animation: none;
   }
 }

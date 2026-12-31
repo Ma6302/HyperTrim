@@ -17,6 +17,19 @@ log_msg() {
     log_line "$LOG" "$@"
 }
 
+set_sim_desc_label() {
+    _label="$1"
+    [ -n "$_label" ] || return 0
+    if [ -n "${SIM_DESC_FILE:-}" ] && [ -d "${RUNDIR:-}" ]; then
+        _prev_label=""
+        [ -f "$SIM_DESC_FILE" ] && _prev_label="$(cat "$SIM_DESC_FILE" 2>/dev/null | tr -d '\r\n')"
+        if [ "$_prev_label" != "$_label" ]; then
+            printf '%s\n' "$_label" > "$SIM_DESC_FILE.tmp" 2>/dev/null && mv -f "$SIM_DESC_FILE.tmp" "$SIM_DESC_FILE"
+        fi
+    fi
+    type update_module_desc >/dev/null 2>&1 && update_module_desc || true
+}
+
 set_nr() {
     awk -v n="$1" -v bit="$NR_BIT" -v want="$2" 'BEGIN{
         cur = int(n / bit) % 2
@@ -183,6 +196,7 @@ EOF
     # 飞行模式下跳过 modem 调用，仅更新状态缓存以便退出飞行模式时检测 1->0
     if [ "$ap_now" = "1" ]; then
         echo "$raw_now" > "$LAST_STATE"
+        set_sim_desc_label "飞行模式"
         return 0
     fi
 
@@ -213,8 +227,10 @@ EOF
     fi
 
     failed=0
+    active_slot=""
     while IFS='|' read -r sid slot cur_mask name; do
         [ -z "$sid" ] && continue
+        [ "$sid" = "$active_sub" ] && active_slot="$slot"
         orig="$(get_saved_val "$STATE" "$sid")"
         if [ -z "$orig" ]; then
             if ! save_orig_mask "$sid" "$cur_mask"; then
@@ -264,6 +280,30 @@ EOF
     fi
 
     echo "$raw_now" > "$LAST_STATE"
+    _sim_label=""
+    if [ "$both_4g" -eq 1 ]; then
+        if [ "$md_now" = "0" ]; then
+            _idle_why="无数据"
+        else
+            _idle_why="Wi-Fi"
+        fi
+        if [ "$cnt" -ge 2 ]; then
+            _sim_label="闲时双4G(${_idle_why})"
+        else
+            _sim_label="闲时4G(${_idle_why})"
+        fi
+    elif [ "$cnt" -eq 1 ]; then
+        _sim_label="单卡 5G"
+    elif [ "$cnt" -eq 2 ] && [ -n "$active_slot" ]; then
+        if [ "$active_slot" = "0" ]; then
+            _sim_label="卡1 5G·卡2 4G"
+        else
+            _sim_label="卡2 5G·卡1 4G"
+        fi
+    elif [ -n "$active_slot" ]; then
+        _sim_label="卡$((active_slot + 1)) 5G"
+    fi
+    set_sim_desc_label "$_sim_label"
     return 0
 }
 
@@ -271,7 +311,8 @@ restore_all() {
     _restore_rc=0
     restore_sims_once || _restore_rc=1
     restore_smart_dual_sim || _restore_rc=1
-    rm -f "$LAST_STATE" "$DIRTY"
+    rm -f "$LAST_STATE" "$DIRTY" ${SIM_DESC_FILE:+"$SIM_DESC_FILE"}
+    type update_module_desc >/dev/null 2>&1 && update_module_desc || true
     return "$_restore_rc"
 }
 
@@ -335,6 +376,7 @@ EOF
         if [ "$latest" != "$prev" ]; then
             if [ "$latest_ap" = "1" ]; then
                 echo "$latest" > "$LAST_STATE"
+                set_sim_desc_label "飞行模式"
             elif [ "$prev_ap" = "1" ] && [ "$latest_ap" = "0" ]; then
                 sleep 2
                 apply_sync "airplane_off" 1 || true

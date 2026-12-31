@@ -11,10 +11,17 @@ DOZE_FUSE="$RUNDIR/doze.fuse"
 DEVICEIDLE_XML="/data/system/deviceidle.xml"
 
 ensure_dirs
-if [ ! -f "$CONF" ] || { [ -f "$MODDIR/disable" ] && [ "$1" != "--stop-watcher" ] && [ "$1" != "--status" ]; }; then
-    [ "$1" = "--bg-apply" ] && exit 1
-    exit 0
-fi
+case "$1" in
+    --bg-apply|--bg-restore|--sync-bg-restrict)
+        [ -f "$CONF" ] || exit 3
+        ;;
+    --stop-watcher|--status)
+        [ -f "$CONF" ] || exit 0
+        ;;
+    *)
+        [ -f "$CONF" ] && [ ! -f "$MODDIR/disable" ] || exit 0
+        ;;
+esac
 
 scan_doze_seen() {
     wl_pkgs="$(dumpsys deviceidle whitelist 2>/dev/null | awk -F, '$1=="user" && $2!="" {print $2}')"
@@ -69,24 +76,20 @@ get_appops_bg_mode() {
 }
 
 get_saved_appops() {
-    _p="$1"
+    [ -e "$APPOPS_STATE" ] || return 0
     [ -f "$APPOPS_STATE" ] || return 1
-    awk -F= -v p="$_p" '$1 == p { v=$2 } END { if (v != "") print v }' "$APPOPS_STATE" 2>/dev/null
+    awk -F= -v p="$1" '$1 == p { v=$2; sub(/\r$/, "", v) } END { if (v != "") print v }' "$APPOPS_STATE" 2>/dev/null
 }
 
 save_appops_once() {
-    _p="$1"
-    _m="$2"
-    ensure_dirs
-    [ -n "$(get_saved_appops "$_p")" ] && return 0
-    printf '%s=%s\n' "$_p" "$_m" >> "$APPOPS_STATE"
+    _saved="$(get_saved_appops "$1")" || return 1
+    [ -n "$_saved" ] && return 0
+    replace_state_file "$APPOPS_STATE" append_state_line "$APPOPS_STATE" "$1=$2"
 }
 
 del_saved_appops() {
-    _p="$1"
-    [ -f "$APPOPS_STATE" ] || return 0
-    awk -F= -v p="$_p" '$1 != p { print }' "$APPOPS_STATE" > "$APPOPS_STATE.tmp" 2>/dev/null || : > "$APPOPS_STATE.tmp"
-    mv -f "$APPOPS_STATE.tmp" "$APPOPS_STATE"
+    [ -e "$APPOPS_STATE" ] || return 0
+    replace_state_file "$APPOPS_STATE" awk -F= -v p="$1" '$1 != p { print }' "$APPOPS_STATE" || return 1
     [ -s "$APPOPS_STATE" ] || rm -f "$APPOPS_STATE"
 }
 
@@ -122,36 +125,90 @@ apply_bg_restrict_pkg() {
 is_pkg_confirmed_uninstalled() {
     _p="$1"
     [ -n "$_p" ] || return 1
-    pm path android >/dev/null 2>&1 || return 1
-    ! pm path "$_p" >/dev/null 2>&1
+    pm path android </dev/null >/dev/null 2>&1 || return 1
+    ! pm path "$_p" </dev/null >/dev/null 2>&1
 }
 
 restore_bg_restrict_pkg() {
     _pkg="$1"
     _tag="${2:-bg}"
     [ -n "$_pkg" ] || return 0
-    _orig="$(get_saved_appops "$_pkg")"
+    if ! _orig="$(get_saved_appops "$_pkg")"; then
+        log_line "$LOG" "[$_tag] bg-restore-fail $_pkg (cannot read backup)"
+        return 1
+    fi
     [ -n "$_orig" ] || return 0
-    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND "$_orig" >/dev/null 2>&1; then
-        del_saved_appops "$_pkg"
-        log_line "$LOG" "[$_tag] bg-restore $_pkg (-> $_orig)"
-        return 0
+    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND "$_orig" </dev/null >/dev/null 2>&1; then
+        _result="(-> $_orig)"
+    elif is_pkg_confirmed_uninstalled "$_pkg"; then
+        _result="skipped (uninstalled, backup pruned)"
+    else
+        log_line "$LOG" "[$_tag] bg-restore-fail $_pkg (target=$_orig; backup kept)"
+        return 1
     fi
-    if is_pkg_confirmed_uninstalled "$_pkg"; then
-        del_saved_appops "$_pkg"
-        log_line "$LOG" "[$_tag] bg-restore $_pkg skipped (uninstalled, backup pruned)"
-        return 0
+    if ! del_saved_appops "$_pkg"; then
+        log_line "$LOG" "[$_tag] bg-restore-fail $_pkg (cannot update backup)"
+        return 1
     fi
-    log_line "$LOG" "[$_tag] bg-restore-fail $_pkg (target=$_orig; backup kept)"
-    return 1
+    log_line "$LOG" "[$_tag] bg-restore $_pkg $_result"
+    return 0
+}
+
+can_edit_bg_selection() {
+    case "$1" in
+        ''|*[!a-zA-Z0-9._-]*) return 1 ;;
+        *.*) : ;;
+        *) return 1 ;;
+    esac
+    ! is_protected_pkg "$1"
+}
+
+update_bg_selection() {
+    _bg_input="$BG_LIST"
+    if [ ! -e "$BG_LIST" ]; then
+        [ "$2" = add ] || return 0
+        _bg_input=/dev/null
+    fi
+    replace_state_file "$BG_LIST" awk -v target="$1" -v action="$2" '
+        {
+            raw=$0
+            sub(/#.*/, "", raw)
+            gsub(/[ \t\r\n]/, "", raw)
+            if (raw == target) {
+                found=1
+                if (action == "remove") next
+            }
+            print
+        }
+        END { if (action == "add" && !found) print target }
+    ' "$_bg_input" || return 3
+    [ -s "$BG_LIST" ] || rm -f "$BG_LIST" || return 3
+}
+
+select_bg_restriction() {
+    can_edit_bg_selection "$1" || return 3
+    update_bg_selection "$1" add || return 3
+    [ ! -f "$MODDIR/disable" ] && [ "$(get_conf BG_RESTRICT 1)" = "1" ] || return 2
+    apply_bg_restrict_pkg "$1" webui </dev/null
+}
+
+unselect_bg_restriction() {
+    can_edit_bg_selection "$1" || return 3
+    restore_bg_restrict_pkg "$1" webui </dev/null || return 1
+    update_bg_selection "$1" remove
 }
 
 sync_bg_restrict() {
     _tag="${1:-bg}"
-    [ -f "$MODDIR/disable" ] && return 0
-    ensure_dirs
+    case "${2:-}" in
+        '') : ;;
+        0|1) set_conf BG_RESTRICT "$2" || return 3 ;;
+        *) return 3 ;;
+    esac
+    _bg_enabled="$(get_conf BG_RESTRICT 1)"
     _rc=0
-    if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
+    if [ "$_bg_enabled" = "1" ]; then
+        [ ! -f "$MODDIR/disable" ] || return 0
         if [ -f "$BG_LIST" ]; then
             while IFS= read -r line || [ -n "$line" ]; do
                 pkg="$(printf '%s' "$line" | sed 's/#.*//' | tr -d ' \t\r\n')"
@@ -161,24 +218,18 @@ sync_bg_restrict() {
                 apply_bg_restrict_pkg "$pkg" "$_tag" </dev/null || { [ "$?" -eq 2 ] || _rc=1; }
             done < "$BG_LIST"
         fi
+    fi
 
-        if [ -f "$APPOPS_STATE" ]; then
-            _stale="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
-            for _sp in $_stale; do
-                [ -z "$_sp" ] && continue
-                if [ ! -f "$BG_LIST" ] || ! awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "") print }' "$BG_LIST" 2>/dev/null | grep -Fqx "$_sp"; then
-                    restore_bg_restrict_pkg "$_sp" "$_tag" || _rc=1
-                fi
-            done
-        fi
-    else
-        if [ -f "$APPOPS_STATE" ]; then
-            _all="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)"
-            for _ap in $_all; do
-                [ -z "$_ap" ] && continue
-                restore_bg_restrict_pkg "$_ap" "$_tag" || _rc=1
-            done
-        fi
+    if [ -e "$APPOPS_STATE" ]; then
+        [ -f "$APPOPS_STATE" ] || return 1
+        _saved_pkgs="$(awk -F= '{print $1}' "$APPOPS_STATE" 2>/dev/null)" || return 1
+        for _sp in $_saved_pkgs; do
+            if [ "$_bg_enabled" = "1" ] && [ -f "$BG_LIST" ] &&
+                awk '{ sub(/#.*/, ""); gsub(/[ \t\r\n]/, ""); if ($0 != "") print }' "$BG_LIST" 2>/dev/null | grep -Fqx "$_sp"; then
+                continue
+            fi
+            restore_bg_restrict_pkg "$_sp" "$_tag" || _rc=1
+        done
     fi
     return "$_rc"
 }
@@ -410,39 +461,50 @@ case "$1" in
         rm -f "$DOZE_FUSE" "$RUNDIR/misight.fuse"
         scan_doze_seen
         trim_once "manual"
-        sync_bg_restrict "manual"
+        with_state_lock sync_bg_restrict manual
         start_watchers
         sh "$MODDIR/sim_5g_follow.sh" --now
         sh "$MODDIR/telemetry.sh" --now
+        update_module_desc
         exit 0
         ;;
     --sync-bg-restrict)
-        sync_bg_restrict "manual"
-        exit $?
+        with_state_lock sync_bg_restrict manual "${2:-}"
+        _rc=$?
+        update_module_desc
+        exit "$_rc"
         ;;
     --bg-apply)
-        apply_bg_restrict_pkg "$2" "webui" </dev/null
-        exit $?
+        with_state_lock select_bg_restriction "$2" </dev/null
+        _rc=$?
+        update_module_desc
+        exit "$_rc"
         ;;
     --bg-restore)
-        restore_bg_restrict_pkg "$2" "webui"
-        exit $?
+        with_state_lock unselect_bg_restriction "$2" </dev/null
+        _rc=$?
+        update_module_desc
+        exit "$_rc"
         ;;
     --sync-watchers)
         start_watchers
+        update_module_desc
         exit 0
         ;;
     --sync-wifi-watcher)
         start_wifi_watcher
+        update_module_desc
         exit 0
         ;;
     --start-watcher)
         start_watchers
         sh "$MODDIR/sim_5g_follow.sh" --boot
+        update_module_desc
         exit 0
         ;;
     --stop-watcher)
         stop_watcher
+        update_module_desc
         exit 0
         ;;
     --scan-doze)
@@ -482,19 +544,22 @@ done
 sleep 45
 scan_doze_seen
 trim_once "boot+45s"
-sync_bg_restrict "boot+45s"
+with_state_lock sync_bg_restrict boot+45s
 start_watchers
 sh "$MODDIR/sim_5g_follow.sh" --boot
 sh "$MODDIR/telemetry.sh" --boot
+update_module_desc
 
 sleep 75
 scan_doze_seen
 trim_once "boot+120s"
-sync_bg_restrict "boot+120s"
+with_state_lock sync_bg_restrict boot+120s
 ensure_watchers_alive
 sh "$MODDIR/sim_5g_follow.sh" --boot
 sh "$MODDIR/telemetry.sh" --boot
+update_module_desc
 
 sleep 180
 sh "$MODDIR/telemetry.sh" --boot
+update_module_desc
 exit 0

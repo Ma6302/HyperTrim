@@ -152,8 +152,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.3.4',
-        versionCode: 234,
+        version: 'v2.3.5',
+        versionCode: 235,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -175,6 +175,7 @@
         enabled: mockStore.config.BG_RESTRICT === 1,
         listCount: mockStore.bgRestricted.size,
         activeCount: mockStore.config.BG_RESTRICT === 1 ? mockStore.bgRestricted.size : 0,
+        queryOk: true,
       },
       sim: {
         activeSub: '1',
@@ -270,6 +271,7 @@
         thirdParty: [...mockStore.thirdParty].sort(),
         restricted,
         activeIgnored: mockStore.config.BG_RESTRICT === 1 ? restricted : [],
+        queryOk: true,
         protected: ['com.dsharnessmobile.shell'],
       };
     }
@@ -368,9 +370,24 @@
   function showToast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
+    el.classList.remove('is-visible');
+    void el.offsetWidth;
     el.classList.add('is-visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2200);
+  }
+
+  function setBusy(el, busy) {
+    if (!el) return;
+    el.classList.toggle('is-busy', busy);
+    el.disabled = busy;
+    el.setAttribute('aria-busy', String(busy));
+  }
+
+  function replayEntryAnimation(el, className) {
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
   }
 
   function confirmAction(title, desc, okText = '确认') {
@@ -437,7 +454,7 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.3.4';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.3.5';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
@@ -558,7 +575,7 @@
       dBadge.className = 'status-badge is-ok';
     }
 
-    const bgInfo = st.bg || { enabled: Number(st.config?.BG_RESTRICT) === 1, listCount: 0, activeCount: 0 };
+    const bgInfo = st.bg || { enabled: Number(st.config?.BG_RESTRICT) === 1, listCount: 0, activeCount: 0, queryOk: true };
     const bgBadge = document.getElementById('ov-bg-badge');
     const bgSub = document.getElementById('ov-bg-sub');
     if (!bgInfo.enabled && bgInfo.activeCount > 0) {
@@ -571,6 +588,10 @@
         : '总开关已关闭（AppOps 独立管控）';
       bgBadge.textContent = '已关闭';
       bgBadge.className = 'status-badge';
+    } else if (bgInfo.listCount > 0 && (bgInfo.queryOk === false || bgInfo.activeCount == null)) {
+      bgSub.textContent = `已勾选 ${bgInfo.listCount} 项 · AppOps 状态查询失败`;
+      bgBadge.textContent = '查询失败';
+      bgBadge.className = 'status-badge is-warn';
     } else if (bgInfo.listCount > 0) {
       bgSub.textContent = `已限制 ${bgInfo.activeCount}/${bgInfo.listCount} 项 · AppOps 独立管控`;
       bgBadge.textContent = `${bgInfo.activeCount} 项生效`;
@@ -882,6 +903,8 @@
     const bgEnabled = Number(state.status?.config?.BG_RESTRICT ?? 1) === 1;
     const offNote = document.getElementById('bg-off-note');
     if (offNote) offNote.hidden = bgEnabled;
+    const queryNote = document.getElementById('bg-query-note');
+    if (queryNote) queryNote.hidden = bg.queryOk !== false;
 
     const restSet = new Set(bg.restricted || []);
     const thirdSet = new Set(bg.thirdParty || []);
@@ -1027,8 +1050,16 @@
             if (state.status?.bg) {
               const bg = state.status.bg;
               bg.listCount = rSet.size;
-              if (bg.enabled) bg.activeCount = [...rSet].filter((p) => iSet.has(p)).length;
-              else if (!wantRest && bg.activeCount > 0) await loadStatus().catch(() => {});
+              if (bg.enabled) {
+                if (state.bg.queryOk === false || bg.queryOk === false) {
+                  bg.activeCount = null;
+                  bg.queryOk = false;
+                } else {
+                  bg.activeCount = [...rSet].filter((p) => iSet.has(p)).length;
+                }
+              } else if (!wantRest && bg.activeCount > 0) {
+                await loadStatus().catch(() => {});
+              }
             }
             renderBg();
             renderOverview();
@@ -1142,8 +1173,17 @@
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     }
-    document.getElementById('subpanel-doze').hidden = state.appSubtab !== 'doze';
-    document.getElementById('subpanel-bg').hidden = state.appSubtab !== 'bg';
+    const dozePanel = document.getElementById('subpanel-doze');
+    const bgPanel = document.getElementById('subpanel-bg');
+    dozePanel.hidden = state.appSubtab !== 'doze';
+    bgPanel.hidden = state.appSubtab !== 'bg';
+    if (state.appSubtab === 'doze') {
+      bgPanel.classList.remove('is-entering');
+      replayEntryAnimation(dozePanel, 'is-entering');
+    } else {
+      dozePanel.classList.remove('is-entering');
+      replayEntryAnimation(bgPanel, 'is-entering');
+    }
     document.getElementById('main-scroll').scrollTop = 0;
 
     if (state.appSubtab === 'doze' && !state.doze) loadDoze();
@@ -1161,7 +1201,10 @@
       btn.setAttribute('aria-selected', String(active));
     }
     for (const panel of document.querySelectorAll('.tab-panel')) {
-      panel.hidden = panel.id !== `panel-${tab}`;
+      const active = panel.id === `panel-${tab}`;
+      panel.hidden = !active;
+      if (active) replayEntryAnimation(panel, 'is-entering');
+      else panel.classList.remove('is-entering');
     }
     document.getElementById('main-scroll').scrollTop = 0;
 
@@ -1177,14 +1220,20 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  document.getElementById('btn-refresh').addEventListener('click', async () => {
-    await refreshAll();
-    showToast('状态已刷新');
+  document.getElementById('btn-refresh').addEventListener('click', async (e) => {
+    const btn = e?.currentTarget;
+    setBusy(btn, true);
+    try {
+      await refreshAll();
+      showToast('状态已刷新');
+    } finally {
+      setBusy(btn, false);
+    }
   });
 
   document.getElementById('btn-sync-now').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
+    const btn = e?.currentTarget;
+    setBusy(btn, true);
     try {
       const st = await apiCall(['sync-now']);
       applyStatus(st);
@@ -1194,7 +1243,7 @@
     } catch (err) {
       showToast(`同步失败：${err.message}`);
     } finally {
-      btn.disabled = false;
+      setBusy(btn, false);
     }
   });
 
@@ -1252,9 +1301,15 @@
     });
   });
 
-  document.getElementById('btn-rescan-doze').addEventListener('click', async () => {
-    await Promise.all([loadDoze(), loadStatus()]);
-    showToast('已重新扫描 Doze 白名单');
+  document.getElementById('btn-rescan-doze').addEventListener('click', async (e) => {
+    const btn = e?.currentTarget;
+    setBusy(btn, true);
+    try {
+      await Promise.all([loadDoze(), loadStatus()]);
+      showToast('已重新扫描 Doze 白名单');
+    } finally {
+      setBusy(btn, false);
+    }
   });
 
   // Background restriction search & filter
@@ -1271,9 +1326,15 @@
     });
   });
 
-  document.getElementById('btn-rescan-bg').addEventListener('click', async () => {
-    await Promise.all([loadBg(), loadStatus()]);
-    showToast('已刷新后台限制列表');
+  document.getElementById('btn-rescan-bg').addEventListener('click', async (e) => {
+    const btn = e?.currentTarget;
+    setBusy(btn, true);
+    try {
+      await Promise.all([loadBg(), loadStatus()]);
+      showToast('已刷新后台限制列表');
+    } finally {
+      setBusy(btn, false);
+    }
   });
 
   // Config switches (optimistic + single round-trip inline status)
@@ -1388,14 +1449,14 @@
 
   // Online update check
   document.getElementById('btn-check-update').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+    const btn = e?.currentTarget;
     const badge = document.getElementById('about-update-badge');
     const detailBox = document.getElementById('update-detail-box');
     const detailText = document.getElementById('update-detail-text');
     const url = state.status?.module?.updateJson;
     if (!url) return;
 
-    btn.disabled = true;
+    setBusy(btn, true);
     badge.textContent = '检查中';
     badge.className = 'status-badge';
     try {
@@ -1421,7 +1482,7 @@
       detailText.textContent = `无法读取 update.json（${err.message}），若尚未推送 GitHub 仓库属正常现象。`;
       detailBox.hidden = false;
     } finally {
-      btn.disabled = false;
+      setBusy(btn, false);
     }
   });
 

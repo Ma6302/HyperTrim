@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.3.5 (2026-12-31)
+
+- **模块卡片动态状态展示**：零轮询事件驱动更新模块摘要（按三行分列展示网络策略、Doze/后台限制计数与已启用的减负项）；在 KernelSU / SukiSU 上优先通过 `ksud module config set -t override.description` 实现原生多行展示且不写盘 `module.prop`，在 Magisk / APatch 或旧版环境自动回退为单行原子更新，内容无变化时跳过写入。
+- **WebUI 微动效优化**：为页面与子页切换、应用列表加载、操作按钮加载态、开关滑块、底部导航胶囊、对话框和 Toast 补充顺滑过渡动效，并支持 `prefers-reduced-motion`。
+- 开机同步、后台限制总开关和单项勾选共用状态锁。配置项和 Doze 清单写入也走同一把锁，防止并发保存覆盖彼此的改动。
+- AppOps 备份按完整文件更新。备份读取、改写或替换失败时保留原文件，并报告该项恢复失败。
+- **AppOps 查询失败上报**：`list_bg_ignored_pkgs` 不再吞掉 `cmd appops query-op` 退出码；查询失败时 `status` / `bg-list` 返回 `queryOk: false`（`activeCount: null`），WebUI 明确提示「查询失败」，不再误报为 `0/N`。
+
 ## v2.3.4 (2026-12-31)
 
 - **AppOps 状态提示**：区分仅保存勾选、确认生效和应用失败。概览按系统实际生效项计数，不把勾选或备份等同于生效。

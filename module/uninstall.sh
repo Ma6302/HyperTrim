@@ -24,7 +24,13 @@ pkill -f "hyper_trim/sim_5g_follow.sh --worker" 2>/dev/null || true
 pkill -f "hyper_trim/service.sh --doze-worker" 2>/dev/null || true
 pkill -f "hyper_trim/telemetry.sh --misight-worker" 2>/dev/null || true
 
-# 2. 仅清理运行态临时目录，持久化备份目录 $STATEDIR 保留至各项还原确认成功后逐项清除
+# 2. 清理运行态临时目录与 KernelSU 临时描述覆盖，持久化备份目录 $STATEDIR 保留至各项还原确认成功后逐项清除
+for _k in /data/adb/ksud /data/adb/ksu/bin/ksud; do
+    if [ -x "$_k" ]; then
+        KSU_MODULE=hyper_trim "$_k" module config delete -t override.description >/dev/null 2>&1 || true
+        break
+    fi
+done
 rm -rf "$RUNDIR" /dev/.pudding_doze_trim /dev/.pudding_sim_lock /dev/.pudding_sim_dirty /dev/.pudding_sim_state
 
 # 3. 自包含无损恢复逻辑（不依赖已删除的 $MODDIR；每项确认还原成功后删除对应备份，全部成功后移除 $STATEDIR）

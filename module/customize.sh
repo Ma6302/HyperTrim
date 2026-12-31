@@ -116,7 +116,22 @@ if command -v dumpsys >/dev/null 2>&1; then
     fi
 fi
 
-# 4. Set strict Unix permissions
+# 4. Mark pending reboot status in module.prop until service.sh initializes on boot
+if [ -f "$MODPATH/module.prop" ]; then
+    _pending_desc="[待重启生效] HyperOS/Android 零轮询精简套件，重启后自动同步运行状态并可在 WebUI 中配置。"
+    if {
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            case "$_line" in
+                description=*) printf 'description=%s\n' "$_pending_desc" ;;
+                *) printf '%s\n' "$_line" ;;
+            esac
+        done < "$MODPATH/module.prop"
+    } > "$MODPATH/.module.prop.tmp" 2>/dev/null; then
+        mv -f "$MODPATH/.module.prop.tmp" "$MODPATH/module.prop" 2>/dev/null || rm -f "$MODPATH/.module.prop.tmp"
+    fi
+fi
+
+# 5. Set strict Unix permissions
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 for _sh in "$MODPATH"/*.sh; do
     [ -f "$_sh" ] && chmod 0755 "$_sh"
