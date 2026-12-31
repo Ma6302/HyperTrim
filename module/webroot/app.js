@@ -152,8 +152,8 @@
       module: {
         id: 'hyper_trim',
         name: 'HyperTrim',
-        version: 'v2.3.3',
-        versionCode: 233,
+        version: 'v2.3.4',
+        versionCode: 234,
         enabled: true,
         updateJson: 'https://raw.githubusercontent.com/Ma6302/HyperTrim/main/update.json',
       },
@@ -437,7 +437,7 @@
     const st = state.status;
     if (!st) return;
 
-    document.getElementById('header-version').textContent = st.module.version || 'v2.3.3';
+    document.getElementById('header-version').textContent = st.module.version || 'v2.3.4';
     document.getElementById('about-version').textContent = `${st.module.version} (${st.module.versionCode})`;
     document.getElementById('preview-badge').hidden = HAS_KSU;
     document.getElementById('ov-gsm-net').textContent = st.sim.gsmNetworkType || '--';
@@ -1009,7 +1009,10 @@
           row.classList.add('is-busy');
           toggle.disabled = true;
           try {
-            const res = await apiCall(['bg-toggle', pkg, wantRest ? 'restrict' : 'restore']);
+            const res = await apiCall(['bg-toggle', pkg, wantRest ? 'restrict' : 'restore']).catch((err) => {
+              if (!wantRest || !err.configSaved) throw err;
+              return { applied: false, error: err.message };
+            });
             const rSet = new Set(state.bg.restricted || []);
             const iSet = new Set(state.bg.activeIgnored || []);
             if (wantRest) {
@@ -1022,12 +1025,17 @@
             state.bg.restricted = Array.from(rSet).sort();
             state.bg.activeIgnored = Array.from(iSet).sort();
             if (state.status?.bg) {
-              state.status.bg.listCount = state.bg.restricted.length;
-              state.status.bg.activeCount = state.status.bg.enabled ? state.bg.restricted.length : 0;
+              const bg = state.status.bg;
+              bg.listCount = rSet.size;
+              if (bg.enabled) bg.activeCount = [...rSet].filter((p) => iSet.has(p)).length;
+              else if (!wantRest && bg.activeCount > 0) await loadStatus().catch(() => {});
             }
             renderBg();
             renderOverview();
-            showToast(wantRest ? `已限制「${label}」后台运行` : `已恢复「${label}」后台权限`);
+            if (!wantRest) showToast(`已恢复「${label}」后台权限`);
+            else if (res.error) showToast(`已保存「${label}」勾选，但${res.error}`);
+            else if (res.applied) showToast(`已限制「${label}」后台运行`);
+            else showToast(`仅保存「${label}」勾选，未应用后台限制`);
           } catch (err) {
             toggle.checked = !wantRest;
             showToast(`操作失败：${err.message}`);

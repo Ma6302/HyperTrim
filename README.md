@@ -7,7 +7,7 @@
 ## 核心能力
 
 1. **Doze 白名单精简与 AppOps 应用后台限制（双清单独立控制）**
-   - WebUI「应用」页内建「Doze 白名单」与「后台限制」独立双视图，直接展示应用真实图标与中文名，勾选即刻生效，互不干扰。
+   - WebUI「应用」页内建「Doze 白名单」与「后台限制」独立双视图，直接展示应用真实图标与中文名，两份清单互不干扰。后台限制总开关关闭时只保存勾选，开启时区分已生效和应用失败。
    - **Doze 白名单**：复用单进程 `busybox inotifyd` 监听 `/data/system/deviceidle.xml`（仅 `:y` 原子重命名），对抗 HyperOS `powerkeeper` 开机及事后回写，内置 3 次/10 分钟防拉锯熔断并在 WebUI 透出熔断状态。
    - **AppOps 后台限制**（`BG_RESTRICT=1`，独立清单 `bg_restrict.list` 默认为空零误杀）：可对全部已安装第三方应用及 Doze 可管组件独立施加 `RUN_ANY_IN_BACKGROUND=ignore`，不冻结、前台秒开，关闭总开关、取消勾选或卸载时按备份恢复，失败项保留。
    - 代码级硬保护 `com.dsharnessmobile.shell`（避免误移或限制导致 SSH 依赖断联）；开源默认清单为空，绝不误杀新用户应用。

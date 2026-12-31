@@ -11,8 +11,10 @@ DOZE_FUSE="$RUNDIR/doze.fuse"
 DEVICEIDLE_XML="/data/system/deviceidle.xml"
 
 ensure_dirs
-[ -f "$MODDIR/disable" ] && [ "$1" != "--stop-watcher" ] && [ "$1" != "--status" ] && exit 0
-[ -f "$CONF" ] || exit 0
+if [ ! -f "$CONF" ] || { [ -f "$MODDIR/disable" ] && [ "$1" != "--stop-watcher" ] && [ "$1" != "--status" ]; }; then
+    [ "$1" = "--bg-apply" ] && exit 1
+    exit 0
+fi
 
 scan_doze_seen() {
     wl_pkgs="$(dumpsys deviceidle whitelist 2>/dev/null | awk -F, '$1=="user" && $2!="" {print $2}')"
@@ -53,7 +55,8 @@ user,${pkg},"*)
 }
 
 get_appops_bg_mode() {
-    cmd appops get "$1" RUN_ANY_IN_BACKGROUND 2>/dev/null | awk '
+    _bg_raw="$(cmd appops get "$1" RUN_ANY_IN_BACKGROUND </dev/null 2>/dev/null)" || return 1
+    printf '%s\n' "$_bg_raw" | awk '
         /No operations/ { print "default"; found=1; exit }
         /RUN_ANY_IN_BACKGROUND:/ {
             s=$0
@@ -61,7 +64,7 @@ get_appops_bg_mode() {
             sub(/[;[:space:]].*/, "", s)
             if (s != "") { print s; found=1; exit }
         }
-        END { if (!found) print "default" }
+        END { if (!found) exit 1 }
     '
 }
 
@@ -75,7 +78,6 @@ save_appops_once() {
     _p="$1"
     _m="$2"
     ensure_dirs
-    touch "$APPOPS_STATE"
     [ -n "$(get_saved_appops "$_p")" ] && return 0
     printf '%s=%s\n' "$_p" "$_m" >> "$APPOPS_STATE"
 }
@@ -88,23 +90,32 @@ del_saved_appops() {
     [ -s "$APPOPS_STATE" ] || rm -f "$APPOPS_STATE"
 }
 
+# 退出码 2 表示已卸载：保留勾选，但不算已生效或系统写入失败。
 apply_bg_restrict_pkg() {
     _pkg="$1"
     _tag="${2:-bg}"
-    [ -n "$_pkg" ] || return 0
-    is_protected_pkg "$_pkg" && return 0
-    _cur="$(get_appops_bg_mode "$_pkg")"
-    if [ "$_cur" = "ignore" ]; then
-        return 0
+    [ -n "$_pkg" ] || return 1
+    is_protected_pkg "$_pkg" && return 1
+    if ! _cur="$(get_appops_bg_mode "$_pkg")"; then
+        is_pkg_confirmed_uninstalled "$_pkg" && return 2
+        log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (cannot read original mode)"
+        return 1
     fi
-    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then
-        save_appops_once "$_pkg" "$_cur" || return 1
+    [ "$_cur" = "ignore" ] && return 0
+    if ! save_appops_once "$_pkg" "$_cur"; then
+        log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (backup failed; no change)"
+        return 1
+    fi
+    if cmd appops set "$_pkg" RUN_ANY_IN_BACKGROUND ignore </dev/null >/dev/null 2>&1; then
+        if [ "$_tag" = "webui" ] && [ "$(get_appops_bg_mode "$_pkg")" != "ignore" ]; then
+            log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (ignore not confirmed; backup kept)"
+            return 1
+        fi
         log_line "$LOG" "[$_tag] bg-restrict $_pkg ($_cur -> ignore)"
         return 0
     fi
-    # 仅失败时检查包是否已卸载；保留勾选，重装后仍可生效。
-    is_pkg_confirmed_uninstalled "$_pkg" && return 0
-    log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (target=ignore)"
+    is_pkg_confirmed_uninstalled "$_pkg" && return 2
+    log_line "$LOG" "[$_tag] bg-restrict-fail $_pkg (target=ignore; backup kept)"
     return 1
 }
 
@@ -147,7 +158,7 @@ sync_bg_restrict() {
                 [ -z "$pkg" ] && continue
                 is_protected_pkg "$pkg" && continue
                 # 不让 cmd / pm 把私有清单作为 stdin 交给 system_server（SELinux 拒读）。
-                apply_bg_restrict_pkg "$pkg" "$_tag" </dev/null || _rc=1
+                apply_bg_restrict_pkg "$pkg" "$_tag" </dev/null || { [ "$?" -eq 2 ] || _rc=1; }
             done < "$BG_LIST"
         fi
 
@@ -410,8 +421,8 @@ case "$1" in
         exit $?
         ;;
     --bg-apply)
-        apply_bg_restrict_pkg "$2" "webui"
-        exit 0
+        apply_bg_restrict_pkg "$2" "webui" </dev/null
+        exit $?
         ;;
     --bg-restore)
         restore_bg_restrict_pkg "$2" "webui"

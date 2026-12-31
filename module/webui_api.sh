@@ -65,10 +65,14 @@ list_bg_pkgs() {
     ' "$BG_LIST" | sort
 }
 
+list_bg_ignored_pkgs() {
+    cmd appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore </dev/null 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$/d' | sort -u
+}
+
 # 单次 awk 读取 module.prop 与 config.conf 全部键值（避免 40+ 次子进程 fork）
 load_fast_meta_and_conf() {
-    ver="v2.3.3"
-    vcode="233"
+    ver="v2.3.4"
+    vcode="234"
     upd_url=""
     if [ -f "$MODDIR/module.prop" ]; then
         while IFS='=' read -r _pk _pv; do
@@ -369,16 +373,27 @@ cmd_status() {
         [ -r /sys/kernel/mm/lru_gen/min_ttl_ms ] && mglru_ttl="$(cat /sys/kernel/mm/lru_gen/min_ttl_ms 2>/dev/null | tr -d ' \t\r\n')"
     fi
 
+    bg_managed="$(list_bg_pkgs)"
     bg_list_cnt=0
-    if [ -f "$BG_LIST" ]; then
-        bg_list_cnt="$(list_bg_pkgs | wc -l | tr -d ' \t\r\n')"
-        is_uint "$bg_list_cnt" || bg_list_cnt=0
-    fi
     bg_restrict_cnt=0
-    if [ -f "$APPOPS_STATE" ]; then
-        bg_restrict_cnt="$(grep -c '=' "$APPOPS_STATE" 2>/dev/null || true)"
-        is_uint "$bg_restrict_cnt" || bg_restrict_cnt=0
+    if [ -n "$bg_managed" ]; then
+        bg_list_cnt="$(printf '%s\n' "$bg_managed" | wc -l | tr -d ' \t\r\n')"
     fi
+    if [ "$c_bg_restrict" = "1" ]; then
+        if [ -n "$bg_managed" ]; then
+            # Android awk 不接受含真实换行的 -v 参数；空行分隔两份清单。
+            bg_restrict_cnt="$({ printf '%s\n\n' "$bg_managed"; list_bg_ignored_pkgs; } | awk '
+                !NF { reading_ignored=1; next }
+                !reading_ignored { wanted[$0]=1; next }
+                $0 in wanted { count++ }
+                END { print count+0 }
+            ')"
+        fi
+    elif [ -f "$APPOPS_STATE" ]; then
+        bg_restrict_cnt="$(grep -c '=' "$APPOPS_STATE" 2>/dev/null || true)"
+    fi
+    is_uint "$bg_list_cnt" || bg_list_cnt=0
+    is_uint "$bg_restrict_cnt" || bg_restrict_cnt=0
 
     # Health checks (read-only): fuse cooldown & core_ctl chmod a-w conflict detection
     now_ts="$(date +%s)"
@@ -502,7 +517,7 @@ cmd_bg_list() {
     all_installed="$(pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\r')"
     third_party="$(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\r' | sort -u)"
     bg_managed="$(list_bg_pkgs)"
-    sys_ignored="$(appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$/d' | sort -u)"
+    sys_ignored="$(list_bg_ignored_pkgs)"
 
     # 候选应用：全部已安装第三方应用 + 已安装的 Doze 可管应用 + 已勾选的后台限制清单
     seen_installed=""
@@ -548,12 +563,23 @@ cmd_bg_toggle() {
     ensure_dirs
     if [ "$act" = "restrict" ]; then
         if ! list_bg_pkgs | grep -Fqx "$pkg"; then
-            printf '%s\n' "$pkg" >> "$BG_LIST"
+            if ! printf '%s\n' "$pkg" >> "$BG_LIST"; then
+                printf '{"ok":false,"error":"无法保存后台限制勾选"}\n'
+                return 1
+            fi
         fi
         applied="false"
         if [ "$(get_conf BG_RESTRICT 1)" = "1" ]; then
-            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || true
-            [ -f "$APPOPS_STATE" ] && awk -F= -v p="$pkg" '$1 == p { f=1; exit } END { exit !f }' "$APPOPS_STATE" 2>/dev/null && applied="true"
+            rc=0
+            /system/bin/sh "$MODDIR/service.sh" --bg-apply "$pkg" >/dev/null 2>&1 || rc=$?
+            case "$rc" in
+                0) applied="true" ;;
+                2) : ;;
+                *)
+                    printf '{"ok":false,"configSaved":true,"error":"未能应用后台限制"}\n'
+                    return 1
+                    ;;
+            esac
         fi
         printf '{"ok":true,"pkg":"%s","action":"restrict","applied":%s}\n' "$pkg" "$applied"
     elif [ "$act" = "restore" ]; then
